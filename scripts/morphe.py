@@ -11,6 +11,11 @@ from datetime import datetime
 from pyaxmlparser.axmlprinter import AXMLPrinter
 from zipfile import ZipFile
 
+try:
+    from version_stamp import rewrite_apk
+except ImportError:
+    from .version_stamp import rewrite_apk
+
 logger = logging.getLogger(__name__)
 
 class Morphe:
@@ -718,6 +723,75 @@ class Morphe:
 
         return output 
 
+    def stamp_version(self, apk: Path, result_dest: Path) -> None:
+        """Adds the applied patch count to versionName and re-signs the APK.
+
+        Obtainium compares the installed version string with the one the feed
+        reports, so a rebuild of the same upstream version looks like "up to date".
+        Suffixing the patch count makes every new patch set a visible update. The
+        APK has to be re-signed afterwards, because rewriting the manifest
+        invalidates the v2/v3 signature.
+        """
+        try:
+            applied = 0
+            if result_dest.is_file():
+                with result_dest.open(encoding="utf-8") as fh:
+                    applied = len(json.load(fh).get("appliedPatches") or [])
+
+            from pyaxmlparser import APK as _APK
+
+            current = _APK(str(apk)).get_androidversion_name()
+            if not current:
+                return
+            if applied and current.endswith(f".{applied}"):
+                return
+
+            target = f"{current}.{applied}" if applied else current
+            rewrite_apk(apk, target)
+            logger.info(f" └── [✓] Version stamped: {current} -> {target}")
+
+            if not self.sign_apk(apk):
+                logger.warning(" └── [!] Re-signing failed, the APK keeps an invalid signature.")
+        except Exception as exc:  # never break a successful patch run
+            logger.warning(f" └── [!] Version stamping skipped: {exc}")
+
+    def sign_apk(self, apk: Path) -> bool:
+        """Re-signs a stamped APK with the Morphe keystore."""
+        data_dir = self.project_root / "tools" / "morphe-data"
+        signer = data_dir / "bin" / "uber-apk-signer.jar"
+        keystore = data_dir / "morphe-sign.p12"
+        if not signer.is_file() or not keystore.is_file():
+            logger.warning(
+                f" └── [!] Signer missing ({signer.name} / {keystore.name}), "
+                "cannot re-sign. See docs: version stamping needs both."
+            )
+            return False
+
+        password = os.getenv("AUTOMORPH_SIGN_PASSWORD", "morphesign")
+        cmd = [
+            "java",
+            "-jar",
+            str(signer),
+            "-a",
+            str(apk),
+            "--ks",
+            str(keystore),
+            "--ksAlias",
+            "Morphe",
+            "--ksPass",
+            password,
+            "--ksKeyPass",
+            password,
+            "--allowResign",
+            "--skipZipAlign",
+            "--overwrite",
+        ]
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            logger.error(f" └── [!] Signer failed: {result.stdout.strip()[:300]}")
+            return False
+        return True
+
     def patch(self, package_name: str, version_name: str, repos: set[str], options_to_use: Path, striplibs: bool, strat: int) -> tuple[bool, Path | str | None, str | None, dict | None]:
         dest = None
 
@@ -779,6 +853,7 @@ class Morphe:
             subprocess.run(cmd, capture_output=True, text=True, check=True)
 
             if output_dest.is_file():
+                self.stamp_version(output_dest, result_dest)
                 now = datetime.now()
                 timestamp = now.strftime("%Y-%m-%d %H:%M:%S")
                 time_ms = int(now.timestamp() * 1000)
