@@ -431,6 +431,38 @@ def clear_logs(log_dir: Path, max_logs: int):
         oldest_log = current_logs.pop(0)
         oldest_log.unlink(missing_ok=True)
 
+def refresh_patched_versions(patched_results: dict) -> dict:
+    """Re-reads version name and code from the APKs on disk.
+
+    The registry key is the version name, so a build that stamped a new name
+    (patch count suffix) would otherwise keep the old entry and the F-Droid feed
+    would advertise the old string. Reading the manifest is the source of truth.
+    """
+    android = "{http://schemas.android.com/apk/res/android}"
+    refreshed = {}
+
+    for package_name, versions in (patched_results or {}).items():
+        new_versions = {}
+        for key, entry in (versions or {}).items():
+            version_name = key
+            location = Path(((entry.get("file") or {}).get("location") or ""))
+            if location.is_file():
+                try:
+                    with ZipFile(location, "r") as archive:
+                        root = AXMLPrinter(archive.read("AndroidManifest.xml")).get_xml_obj()
+                    version_name = root.attrib.get(f"{android}versionName", key) or key
+                    code = root.attrib.get(f"{android}versionCode")
+                    if code:
+                        entry.setdefault("package", {})["patched_version_code"] = int(code)
+                except Exception as exc:
+                    logger.warning(f"Unable to re-read manifest of {location.name}: {exc}")
+            entry.setdefault("package", {})["patched_version_name"] = str(version_name)
+            new_versions[str(version_name)] = entry
+        refreshed[package_name] = new_versions
+
+    return refreshed
+
+
 def build_all_jsons(state_dir: Path, patched_json: Path, base_url: str) -> None:
     to_write = {}
     indexv2 = state_dir / "index-v2.json"
@@ -439,6 +471,10 @@ def build_all_jsons(state_dir: Path, patched_json: Path, base_url: str) -> None:
         migrate_patched_json(patched_json)
     patched_results = read_json(patched_json)
     existing_index = read_json(indexv2)
+
+    if patched_results:
+        patched_results = refresh_patched_versions(patched_results)
+        write_json(patched_results, patched_json)
 
     if patched_results: 
         fdroid = FDroid(base_url, patched_results, existing_index)
