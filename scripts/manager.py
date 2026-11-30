@@ -454,6 +454,14 @@ def refresh_patched_versions(patched_results: dict) -> dict:
                     code = root.attrib.get(f"{android}versionCode")
                     if code:
                         entry.setdefault("package", {})["patched_version_code"] = int(code)
+                    # Stamping and re-signing changes the bytes after the registry
+                    # entry was written, so the advertised checksum has to follow.
+                    digest = hashlib.sha256()
+                    with location.open("rb") as fh:
+                        while chunk := fh.read(1 << 16):
+                            digest.update(chunk)
+                    entry.setdefault("file", {})["sha256"] = digest.hexdigest()
+                    entry["file"]["size"] = location.stat().st_size
                 except Exception as exc:
                     logger.warning(f"Unable to re-read manifest of {location.name}: {exc}")
             entry.setdefault("package", {})["patched_version_name"] = str(version_name)
