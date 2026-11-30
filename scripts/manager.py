@@ -336,14 +336,23 @@ class FDroid:
                 continue
 
             sorted_details = sorted(details.items(), key=lambda item: item[1]['metadata'].get('time_ms', 0), reverse=True)
+            highest_version_code = max(
+                (
+                    v_details['package'].get('patched_version_code', v_details['package'].get('source_version_code', 0)) or 0
+                    for v_details in details.values()
+                ),
+                default=0,
+            )
             
             for version, v_details in sorted_details:
                 patched_package_name = v_details['package'].get('patched_package_name', package_name)
                 time = v_details['metadata'].get('time_ms')
+                version_code = v_details['package'].get('patched_version_code', v_details['package'].get('source_version_code', 0))
           
                 if patched_package_name not in index['packages']:
                     added = self.existing_index.get('packages', {}).get(patched_package_name, {}).get('metadata', {}).get('added')
                     index['packages'][patched_package_name] = {
+                        'suggestedVersionCode': highest_version_code,
                         'metadata': {
                             'added': added or time,
                             'lastUpdated': time,
@@ -368,7 +377,7 @@ class FDroid:
                     },
                     'manifest': {
                         'versionName': version,
-                        'versionCode': v_details['package'].get('patched_version_code', v_details['package'].get('source_version_code', 0)),
+                        'versionCode': version_code,
                         'nativecode': [
                             v_details['package'].get('arch')
                         ],
