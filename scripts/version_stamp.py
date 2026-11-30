@@ -139,8 +139,30 @@ def _style_count(manifest: bytes) -> int:
     return struct.unpack_from("<I", manifest, 8 + 12)[0]
 
 
+def _alignment_for(name: str) -> int:
+    """Required data alignment for an uncompressed entry, 0 if none is needed."""
+    if name.endswith(".so"):
+        return 16384  # Android 15+ devices may use 16 KB pages
+    if name.endswith(".arsc"):
+        return 4096
+    return 4
+
+
+def _padding_field(offset: int, name_len: int, align: int) -> bytes:
+    """Builds an extra field that pushes the entry data onto an align boundary."""
+    base = offset + 30 + name_len
+    pad = (align - ((base + 4) % align)) % align
+    return struct.pack("<HH", 0xD935, pad) + b"\x00" * pad
+
+
 def rewrite_apk(apk: Path, new_version: str, old_version: str | None = None) -> str:
-    """Rewrites versionName inside the APK and returns the previous value."""
+    """Rewrites versionName inside the APK and returns the previous value.
+
+    Rebuilding the zip drops the alignment of the uncompressed entries, and an
+    APK whose native libraries are not page aligned is rejected by Android with
+    INSTALL_FAILED_INVALID_APK. Every stored entry is therefore padded back onto
+    its boundary while writing.
+    """
     with zipfile.ZipFile(apk) as zf:
         manifest = zf.read("AndroidManifest.xml")
         entries = [(info, zf.read(info.filename)) for info in zf.infolist()]
@@ -163,6 +185,13 @@ def rewrite_apk(apk: Path, new_version: str, old_version: str | None = None) -> 
     with zipfile.ZipFile(tmp, "w") as out:
         for info, payload in entries:
             data = updated if info.filename == "AndroidManifest.xml" else payload
+            if info.compress_type == 0:
+                align = _alignment_for(info.filename)
+                name_len = len(info.filename.encode("utf-8"))
+                position = out.fp.tell() if out.fp is not None else 0
+                info.extra = _padding_field(position, name_len, align)
+            else:
+                info.extra = b""
             out.writestr(info, data)
     tmp.replace(apk)
     return old
