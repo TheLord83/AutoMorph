@@ -3,6 +3,7 @@ import os
 import re
 import requests
 import hashlib
+import shutil
 import subprocess
 import urllib.parse
 from pathlib import Path
@@ -723,14 +724,16 @@ class Morphe:
 
         return output 
 
-    def stamp_version(self, apk: Path, result_dest: Path) -> None:
+    def stamp_version(self, apk: Path, result_dest: Path) -> Path:
         """Adds the applied patch count to versionName and re-signs the APK.
 
         Obtainium compares the installed version string with the one the feed
         reports, so a rebuild of the same upstream version looks like "up to date".
         Suffixing the patch count makes every new patch set a visible update. The
         APK has to be re-signed afterwards, because rewriting the manifest
-        invalidates the v2/v3 signature.
+        invalidates the v2/v3 signature. The version folder is renamed to the
+        stamped version, because the registry and the cleaner map folders to
+        version names one to one.
         """
         try:
             applied = 0
@@ -741,19 +744,43 @@ class Morphe:
             from pyaxmlparser import APK as _APK
 
             current = _APK(str(apk)).get_androidversion_name()
-            if not current:
-                return
-            if applied and current.endswith(f".{applied}"):
-                return
+            if not current or not applied or current.endswith(f".{applied}"):
+                return apk
 
-            target = f"{current}.{applied}" if applied else current
+            target = f"{current}.{applied}"
             rewrite_apk(apk, target)
             logger.info(f" └── [✓] Version stamped: {current} -> {target}")
 
             if not self.sign_apk(apk):
                 logger.warning(" └── [!] Re-signing failed, the APK keeps an invalid signature.")
+                return apk
+
+            return self.rename_version_dir(apk, current, target)
         except Exception as exc:  # never break a successful patch run
             logger.warning(f" └── [!] Version stamping skipped: {exc}")
+            return apk
+
+    def rename_version_dir(self, apk: Path, old_version: str, new_version: str) -> Path:
+        """Moves the APK into a folder named after the stamped version."""
+        old_dir = apk.parent
+        if old_dir.name != old_version:
+            return apk
+
+        new_dir = old_dir.parent / new_version
+        if new_dir.exists():
+            shutil.rmtree(new_dir)
+        old_dir.rename(new_dir)
+
+        new_name = f"{old_dir.parent.name}_{new_version}_patched.apk"
+        target = new_dir / new_name
+        if apk.exists():
+            apk.rename(new_dir / apk.name)
+        moved = new_dir / apk.name
+        if moved.name != new_name:
+            moved.rename(target)
+            moved = target
+        return moved
+
 
     def sign_apk(self, apk: Path) -> bool:
         """Re-signs a stamped APK with the Morphe keystore."""
@@ -853,7 +880,7 @@ class Morphe:
             subprocess.run(cmd, capture_output=True, text=True, check=True)
 
             if output_dest.is_file():
-                self.stamp_version(output_dest, result_dest)
+                output_dest = self.stamp_version(output_dest, result_dest)
                 now = datetime.now()
                 timestamp = now.strftime("%Y-%m-%d %H:%M:%S")
                 time_ms = int(now.timestamp() * 1000)

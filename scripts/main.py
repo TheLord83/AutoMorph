@@ -215,8 +215,14 @@ def check_patched_version(package_req: list, patched: Path, arch: str, sources: 
                 continue
 
             patched_version_path = patched_package_path / version
+
+            stamped_dirs = (
+                sorted(patched_package_path.glob(f"{version}.*"))
+                if patched_package_path.is_dir()
+                else []
+            )
             
-            if not patched_version_path.is_dir():
+            if not patched_version_path.is_dir() and not stamped_dirs:
                 logger.info(" └── Version directory does not exist. Added to needs patching list.")
                 target_versions_set.add(version_tup)
                 first_it = False
@@ -236,6 +242,11 @@ def check_patched_version(package_req: list, patched: Path, arch: str, sources: 
                 logger.info(f" └── [✓] {filename} already exists - not proceeding with patch.")
                 first_it = False
                 continue
+
+            if stamped_dirs:
+                logger.info(f" └── [✓] Stamped build present ({stamped_dirs[-1].name}). Skipping package...")
+                target_versions_set.clear()
+                break
 
             logger.info(f" └── {filename} does not exist. Added to needs patching list.")
             target_versions_set.add(version_tup)
@@ -281,9 +292,11 @@ def patch_piepline(package_name, details, downloader, morphe, enabled_patches, p
                 patch_attempt += 1
                 continue
 
-        if patched_package.is_file() and not force:
+        stamped = sorted(patched_package.parent.glob(f"{package_name}_{target_version}.*_patched.apk")) if patched_package.parent.is_dir() else []
+
+        if (patched_package.is_file() or stamped) and not force:
             logger.info(f" └── [✓] {package_name} v{target_version} is already patched.")
-            return True, attempt_details, {'repos': None, "strat": run, 'output_dest': patched_package, 'attempt': None}
+            return True, attempt_details, {'repos': None, "strat": run, 'output_dest': (stamped[-1] if stamped else patched_package), 'attempt': None}
 
         patch_list, dl_reason, package = downloader.download_package_main(package_name, target_version)
 
