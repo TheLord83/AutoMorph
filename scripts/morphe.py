@@ -747,7 +747,12 @@ class Morphe:
             if not current or not applied or current.endswith(f".{applied}"):
                 return apk
 
-            target = f"{current}.{applied}"
+            # Two parts only: Morphe compares the version string lexicographically
+            # against its recommended version and shows the experimental notice
+            # whenever ours sorts higher, which a third part always does.
+            # <last part of the upstream version><patch count> keeps both needs:
+            # never higher than the recommended version, always different per patch set.
+            target = f"{current.rsplit('.', 1)[0]}.{current.rsplit('.', 1)[1]}{applied}"
             rewrite_apk(apk, target)
             logger.info(f" └── [✓] Version stamped: {current} -> {target}")
 
