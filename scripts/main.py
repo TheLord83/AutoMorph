@@ -216,11 +216,16 @@ def check_patched_version(package_req: list, patched: Path, arch: str, sources: 
 
             patched_version_path = patched_package_path / version
 
-            stamped_dirs = (
-                sorted(patched_package_path.glob(f"{version}.*"))
-                if patched_package_path.is_dir()
-                else []
-            )
+            stamped_dirs = []
+            if patched_package_path.is_dir():
+                patterns = [f"{version}.*"]
+                parts = version.split(".")
+                if len(parts) == 3 and parts[2].isdigit():
+                    base = f"{parts[0]}.{parts[1]}.{max(int(parts[2]) - 1, 0)}"
+                    patterns.append(f"{base}[0-9]*")
+                for pattern in patterns:
+                    stamped_dirs.extend(patched_package_path.glob(pattern))
+                stamped_dirs = sorted(set(stamped_dirs))
             
             if not patched_version_path.is_dir() and not stamped_dirs:
                 logger.info(" └── Version directory does not exist. Added to needs patching list.")
@@ -268,6 +273,21 @@ def check_patched_version(package_req: list, patched: Path, arch: str, sources: 
 
     return needs_patching
 
+def _stamped_patterns(package_name: str, version: str) -> list[str]:
+    """Glob patterns for builds whose versionName was stamped after patching.
+
+    Covers both schemes that exist in the field: the patch count appended as a fourth
+    component (<version>.<count>) and the current one, which counts the last component
+    down by one and appends the count (<major>.<minor>.<last-1><count>).
+    """
+    patterns = [f"{package_name}_{version}.*_patched.apk"]
+    parts = version.split(".")
+    if len(parts) == 3 and parts[2].isdigit():
+        base = f"{parts[0]}.{parts[1]}.{max(int(parts[2]) - 1, 0)}"
+        patterns.append(f"{package_name}_{base}[0-9]*_patched.apk")
+    return patterns
+
+
 def patch_piepline(package_name, details, downloader, morphe, enabled_patches, patched_dir, striplibs: bool, force: bool) -> tuple[bool, list[dict], dict]:
     targets = details['target_versions']
     patch_attempt = details.get('patch_attempt', 0)
@@ -292,7 +312,11 @@ def patch_piepline(package_name, details, downloader, morphe, enabled_patches, p
                 patch_attempt += 1
                 continue
 
-        stamped = sorted(patched_package.parent.glob(f"{package_name}_{target_version}.*_patched.apk")) if patched_package.parent.is_dir() else []
+        stamped = []
+        if patched_package.parent.is_dir():
+            for pattern in _stamped_patterns(package_name, target_version):
+                stamped.extend(patched_package.parent.glob(pattern))
+            stamped.sort()
 
         if (patched_package.is_file() or stamped) and not force:
             logger.info(f" └── [✓] {package_name} v{target_version} is already patched.")

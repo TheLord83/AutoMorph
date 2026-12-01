@@ -747,12 +747,7 @@ class Morphe:
             if not current or not applied or current.endswith(f".{applied}"):
                 return apk
 
-            # Two parts only: Morphe compares the version string lexicographically
-            # against its recommended version and shows the experimental notice
-            # whenever ours sorts higher, which a third part always does.
-            # <last part of the upstream version><patch count> keeps both needs:
-            # never higher than the recommended version, always different per patch set.
-            target = f"{current.rsplit('.', 1)[0]}.{current.rsplit('.', 1)[1]}{applied}"
+            target = self.stamped_version(current, applied)
             rewrite_apk(apk, target)
             logger.info(f" └── [✓] Version stamped: {current} -> {target}")
 
@@ -764,6 +759,20 @@ class Morphe:
         except Exception as exc:  # never break a successful patch run
             logger.warning(f" └── [!] Version stamping skipped: {exc}")
             return apk
+
+    @staticmethod
+    def stamped_version(current: str, applied: int) -> str:
+        """Builds a version that differs per patch set but sorts below the original.
+
+        Morphe's experimental notice compares our version with the one the patch set
+        recommends, lexicographically, and warns whenever ours is greater. Counting the
+        last component down by one and appending the patch count keeps the string below
+        the original while Obtainium's numeric comparison still sees a newer build.
+        """
+        parts = current.split(".")
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit() and parts[2].isdigit():
+            return f"{parts[0]}.{parts[1]}.{max(int(parts[2]) - 1, 0)}{applied}"
+        return f"{current}.{applied}"
 
     def rename_version_dir(self, apk: Path, old_version: str, new_version: str) -> Path:
         """Moves the APK into a folder named after the stamped version."""
