@@ -6,7 +6,7 @@ RUN apk add --no-cache \
     ca-certificates-bundle \
     binutils
 
-ARG JLINK_MODULES=java.base,java.desktop,java.logging,java.naming,java.sql,java.xml,jdk.net,java.management,jdk.unsupported,jdk.crypto.ec
+ARG JLINK_MODULES=java.base,java.desktop,java.logging,java.naming,java.sql,java.xml,java.net.http,jdk.net,java.management,jdk.unsupported,jdk.crypto.ec
 
 RUN mkdir -p /rootfs/opt/java /rootfs/automorph/tools && \
     jlink \
