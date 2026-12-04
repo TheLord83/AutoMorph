@@ -849,12 +849,17 @@ class Morphe:
             return False
 
         password = os.getenv("AUTOMORPH_SIGN_PASSWORD", "morphesign")
+        # Mirror version names contain spaces ("351.11 - Stable") and uber-apk-signer
+        # treats -a as a list of patterns, so it never finds such a file. Sign a copy
+        # with a plain name and move the result back.
+        staging = apk.parent / "sign-input.apk"
+        shutil.copy2(apk, staging)
         cmd = [
             "java",
             "-jar",
             str(signer),
             "-a",
-            str(apk),
+            str(staging),
             "--ks",
             str(keystore),
             "--ksAlias",
@@ -869,13 +874,15 @@ class Morphe:
         ]
         result = subprocess.run(cmd, capture_output=True, text=True)
         if result.returncode != 0:
+            staging.unlink(missing_ok=True)
             logger.error(f" └── [!] Signer failed: {result.stdout.strip()[:300]}")
             return False
-        # The signer leaves a v4 signature file next to the APK; it belongs to the
-        # build step, not into the folder the feed serves.
-        idsig = Path(str(apk) + ".idsig")
-        if idsig.is_file():
-            idsig.unlink()
+
+        # The signed copy replaces the unsigned one; the v4 signature file belongs to
+        # the build step, not into the folder the feed serves.
+        shutil.move(str(staging), str(apk))
+        for leftover in (Path(str(staging) + ".idsig"), Path(str(apk) + ".idsig")):
+            leftover.unlink(missing_ok=True)
         return True
 
     def patch(self, package_name: str, version_name: str, repos: set[str], options_to_use: Path, striplibs: bool, strat: int) -> tuple[bool, Path | str | None, str | None, dict | None]:

@@ -80,7 +80,20 @@ class Patched:
 
         package_sha = self.make_sha(details['output_dest'])
         package_size = self.get_size(details['output_dest'])
-        vc = details['package'][package_name][details['version_name']]['version_code']
+        versions = details['package'][package_name]
+        version_entry = versions.get(details['version_name'])
+        if version_entry is None:
+            # Mirrors label versions like "351.11 - Stable" while the downloader keys
+            # the map by the numeric version, so the exact key can be missing.
+            numeric = re.match(r"\d+(?:\.\d+)*", str(details['version_name'] or "").strip())
+            if numeric:
+                for key, entry in versions.items():
+                    if str(key).startswith(numeric.group(0)):
+                        version_entry = entry
+                        break
+        if version_entry is None and len(versions) == 1:
+            version_entry = next(iter(versions.values()))
+        vc = (version_entry or {}).get('version_code')
         version_code = int(vc) if vc is not None else 0
         min_sdk = None
         target_sdk = None
