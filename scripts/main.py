@@ -60,7 +60,7 @@ def main(project_root: Path, conf: dict) -> None:
 
         for package_name, details in download_list.items():
             scanned_repos = detailed_app_list[package_name]['repos']
-            package_arch = detailed_app_list[package_name].get('arch') or architecture
+            package_arch = resolve_arch(detailed_app_list[package_name], architecture)
             if package_arch != architecture:
                 logger.info(f"[*] {package_name}: using per-package architecture {package_arch}")
             morphe.arch = package_arch
@@ -77,9 +77,15 @@ def main(project_root: Path, conf: dict) -> None:
             patch_success[package_name] = {'dest': patched_details['output_dest'], 'arch': package_arch, 'scanned_repos': scanned_repos, 'applied_repos': resolved_applied, 'strategy': patched_details['strat'], 'attempt': patched_details['attempt'], 'attempts': attempt_details}
             
             if patched_details['attempt'] is not None:
+                patched_details['arch'] = package_arch
                 patched[package_name] = patched_details
                 patch_executed = True
-    
+
+        # The per-package values only apply inside the loop; leave both objects on the
+        # instance-wide ABI so a later reader does not inherit the last package's value.
+        morphe.arch = architecture
+        downlader.architecture = architecture
+
     except KeyboardInterrupt:
         interrupted = True
         logger.critical("\n[!] Execution cancelled by user (SIGINT).")
@@ -190,12 +196,16 @@ def parse_yaml(conf: dict) -> tuple:
 
     return architecture, striplibs, detailed_app_list, repo_details, low_spec_mode, max_original_packages, max_patched_packages
 
+def resolve_arch(package_details: dict, global_arch: str) -> str:
+    """ABI for one package: its own `arch:` if set, otherwise the instance value."""
+    return (package_details or {}).get('arch') or global_arch
+
 def check_patched_version(package_req: list, patched: Path, arch: str, sources: Path, force: bool, arch_by_package: dict | None = None):
     logger.debug(f"\npackage_req:\n{package_req}\n")
     needs_patching = {}
 
     for package_name, version_list in package_req.items():
-        package_arch = (arch_by_package or {}).get(package_name) or arch
+        package_arch = resolve_arch({'arch': (arch_by_package or {}).get(package_name)}, arch)
         patched_package_path = patched / package_name
         first_it = True
 

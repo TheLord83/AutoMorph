@@ -130,7 +130,7 @@ class Patched:
                 'source_version_name': str(details['version_name']),
                 'patched_version_code': int(patched_version_code),
                 'source_version_code': int(version_code),
-                'arch': self.arch,
+                'arch': details.get('arch') or self.arch,
                 'min_sdk': min_sdk,
                 'target_sdk': target_sdk
             },
