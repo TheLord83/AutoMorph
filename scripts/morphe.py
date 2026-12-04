@@ -793,10 +793,21 @@ class Morphe:
         last component down by one and appending the patch count keeps the string below
         the original while Obtainium's numeric comparison still sees a newer build.
         """
-        parts = current.split(".")
-        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit() and parts[2].isdigit():
+        numeric = re.match(r"\d+(?:\.\d+)*", str(current or "").strip())
+        if not numeric:
+            return f"{current}.{applied}"
+
+        parts = numeric.group(0).split(".")
+        # A mirror name like "355.10 - Stable" carries a channel suffix. Only the
+        # numeric prefix survives into the APK, otherwise Obtainium's regex reads the
+        # same number for every patch set and sees no update.
+        if len(parts) == 3:
             return f"{parts[0]}.{parts[1]}.{max(int(parts[2]) - 1, 0)}{applied}"
-        return f"{current}.{applied}"
+        if len(parts) == 2:
+            # Two-part base: count the minor down and append the patch count, so
+            # "355.10" becomes "355.962" (numerically newer than 355.10).
+            return f"{parts[0]}.{max(int(parts[1]) - 1, 0)}{applied}"
+        return f"{numeric.group(0)}.{applied}"
 
     def rename_version_dir(self, apk: Path, old_version: str, new_version: str) -> Path:
         """Moves the APK into a folder named after the stamped version."""

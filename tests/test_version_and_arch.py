@@ -171,3 +171,28 @@ def test_registry_falls_back_to_global_arch(tmp_path: Path) -> None:
     entry = _registry_entry(tmp_path, None)
 
     assert entry["package"]["arch"] == "arm64-v8a"
+
+
+def test_stamped_version_stays_below_recommended() -> None:
+    # The experimental notice compares lexicographically against the recommended
+    # version, so the stamp has to sort below it while growing per patch set.
+    assert Morphe.stamped_version("21.30.216", 128) < "21.30.216"
+    assert Morphe.stamped_version("9.35.54", 64) < "9.35.54"
+
+
+def test_stamped_version_grows_with_patch_count() -> None:
+    assert Morphe.stamped_version("21.30.216", 128) != Morphe.stamped_version("21.30.216", 129)
+
+
+def test_stamped_version_drops_the_channel_suffix() -> None:
+    # "355.10 - Stable" must lose the suffix, otherwise Obtainium's version regex
+    # reads 355.10 for every patch set and offers no update.
+    stamped = Morphe.stamped_version("355.10 - Stable", 62)
+
+    assert stamped == "355.962"
+    assert " " not in stamped and "Stable" not in stamped
+    assert tuple(int(p) for p in stamped.split(".")) > (355, 10)
+
+
+def test_stamped_version_unparseable() -> None:
+    assert Morphe.stamped_version("latest", 5) == "latest.5"
