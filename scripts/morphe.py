@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import tempfile
 import requests
 import hashlib
 import shutil
@@ -850,9 +851,9 @@ class Morphe:
 
         password = os.getenv("AUTOMORPH_SIGN_PASSWORD", "morphesign")
         # Mirror version names contain spaces ("351.11 - Stable") and uber-apk-signer
-        # treats -a as a list of patterns, so it never finds such a file. Sign a copy
-        # with a plain name and move the result back.
-        staging = apk.parent / "sign-input.apk"
+        # treats -a as a list of patterns, so it never finds such a path - not even one
+        # whose parent directory merely contains a space. Sign a copy in the temp dir.
+        staging = Path(tempfile.gettempdir()) / "automorph-sign.apk"
         shutil.copy2(apk, staging)
         cmd = [
             "java",
