@@ -857,6 +857,7 @@ class Morphe:
         shutil.copy2(apk, staging)
         cmd = [
             "java",
+            "-Xmx1024m",
             "-jar",
             str(signer),
             "-a",
@@ -876,7 +877,10 @@ class Morphe:
         result = subprocess.run(cmd, capture_output=True, text=True)
         if result.returncode != 0:
             staging.unlink(missing_ok=True)
-            logger.error(f" └── [!] Signer failed: {result.stdout.strip()[:300]}")
+            detail = (result.stderr or result.stdout or "").strip()
+            logger.error(
+                f" └── [!] Signer failed (exit {result.returncode}): {detail[-600:]}"
+            )
             return False
 
         # The signed copy replaces the unsigned one; the v4 signature file belongs to
