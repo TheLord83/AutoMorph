@@ -831,6 +831,11 @@ class Morphe:
         if result.returncode != 0:
             logger.error(f" └── [!] Signer failed: {result.stdout.strip()[:300]}")
             return False
+        # The signer leaves a v4 signature file next to the APK; it belongs to the
+        # build step, not into the folder the feed serves.
+        idsig = Path(str(apk) + ".idsig")
+        if idsig.is_file():
+            idsig.unlink()
         return True
 
     def patch(self, package_name: str, version_name: str, repos: set[str], options_to_use: Path, striplibs: bool, strat: int) -> tuple[bool, Path | str | None, str | None, dict | None]:
@@ -895,6 +900,9 @@ class Morphe:
 
             if output_dest.is_file():
                 output_dest = self.stamp_version(output_dest, result_dest)
+                # The stamp renames the version folder, so the result file that the
+                # registry and the notification read lives next to the new APK now.
+                result_dest = output_dest.parent / "result.json"
                 now = datetime.now()
                 timestamp = now.strftime("%Y-%m-%d %H:%M:%S")
                 time_ms = int(now.timestamp() * 1000)
