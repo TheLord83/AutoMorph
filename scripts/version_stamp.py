@@ -180,6 +180,8 @@ def rewrite_apk(apk: Path, new_version: str, old_version: str | None = None) -> 
         old = candidate
 
     updated = rewrite_manifest(manifest, old, new_version)
+    if updated == manifest:
+        raise ValueError(f"versionName {old!r} not found in the manifest string pool")
 
     tmp = apk.with_suffix(".stamped.apk")
     with zipfile.ZipFile(tmp, "w") as out:

@@ -772,7 +772,12 @@ class Morphe:
                 return apk
 
             target = self.stamped_version(current, applied)
-            rewrite_apk(apk, target)
+            # Pass the known string: the guess inside rewrite_apk picks the longest
+            # numeric pool entry, and a package with several of them (Discord) would
+            # then rewrite nothing and report success.
+            previous = rewrite_apk(apk, target, current)
+            if previous != current:
+                logger.warning(f" └── [!] Stamped a different base version than expected: {previous}")
             logger.info(f" └── [✓] Version stamped: {current} -> {target}")
 
             if not self.sign_apk(apk):
