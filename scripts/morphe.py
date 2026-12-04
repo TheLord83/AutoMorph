@@ -680,13 +680,23 @@ class Morphe:
             self.check_aliase_clash(package_name, target_version, enabled_patches_per_app_versions[package_name], options_to_use)
             logger.debug("run == 1")
         if run == 2:
-            target_tuple = tuple(int(x) for x in target_version.split("."))
+            target_tuple = self.version_tuple(target_version)
             repo_per_version = self.check_repo_per_version(enabled_patches_per_app_versions[package_name])
             logger.debug(f"Check options to use, repo per version: {repo_per_version}")
             if latest:
-                repos = repo_per_version[(0, 0, 0)] 
-            else:
+                if (0, 0, 0) not in repo_per_version:
+                    raise ValueError(f"No repo entry for the latest version of {package_name}")
+                repos = repo_per_version[(0, 0, 0)]
+            elif target_tuple in repo_per_version:
                 repos = repo_per_version[target_tuple]
+            elif (0, 0, 0) in repo_per_version:
+                # A mirror version like "355.10 - Stable" carries a channel suffix after
+                # the number; the map only holds the plain tuple. Falling back to the
+                # "any version" entry keeps the retry alive instead of aborting it.
+                logger.debug(f" └── No repo entry for {target_version}, using the any-version entry")
+                repos = repo_per_version[(0, 0, 0)]
+            else:
+                raise ValueError(f"No repo entry for version {target_version}")
             options_to_use = self.merge_target_repos(package_name, repos, target_version)
             self.check_aliase_clash(package_name, target_version, enabled_patches_per_app_versions[package_name], options_to_use)
             logger.debug("run == 2")
@@ -698,6 +708,20 @@ class Morphe:
         logger.debug(f"Check options to use: repo_versions/repos:\n{target_version} {repos}")
 
         return repos, options_to_use
+
+    @staticmethod
+    def version_tuple(version: str) -> tuple[int, ...]:
+        """Numeric part of a version name as a tuple.
+
+        Mirrors report versions like "355.10 - Stable"; only the numeric prefix is
+        comparable, and the repo-per-version map is keyed by that tuple. Parsing the
+        raw string with split(".") and int() aborted every retry for such packages.
+        """
+        numeric = re.match(r"\d+(?:[.-]\d+)*", str(version or "").strip())
+        if not numeric:
+            return (0, 0, 0)
+        parts = [part for part in re.split(r"[.-]", numeric.group(0)) if part.isdigit()]
+        return tuple(int(part) for part in parts) or (0, 0, 0)
 
     def check_repo_reqs(self, aliase_details: dict[str, dict[str, tuple[str, tuple[int, ...], str]]], target_version: str) -> set[str]:
         repos = set()

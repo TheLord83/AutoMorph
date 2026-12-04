@@ -381,6 +381,20 @@ class Downloader:
         except BadZipFile:
             return False, "bad_zip"
 
+    @staticmethod
+    def xapk_config_splits(names: list[str]) -> list[str]:
+        """Names of the config splits inside an XAPK, for diagnostics.
+
+        An ABI check that only says "incorrect_arch_libs" reads like a broken
+        download; listing the splits in the archive shows that the mirror simply
+        has no build for this ABI.
+        """
+        return sorted({
+            name.rsplit("/", 1)[-1].removeprefix("config.").removesuffix(".apk")
+            for name in names
+            if name.endswith(".apk") and name.rsplit("/", 1)[-1].startswith("config.")
+        })
+
     def check_xapk_arch(self, xapk: Path, arch: str) -> tuple[bool, str | None]:
         normalised_arch = arch.replace('-', '_')
         inner_arch = arch.replace('_', '-') if "x86_64" not in arch else "x86_64"
@@ -406,7 +420,14 @@ class Downloader:
                     if has_so:
                         logger.info(f" ├── Valid {inner_arch} libs verified in nested {apk_name}.")
                         return True, None
-            return False, "incorrect_arch_libs"
+
+            splits = self.xapk_config_splits(inner_files)
+            detail = ", ".join(splits) if splits else "no config splits"
+            logger.warning(
+                f" └── [!] The XAPK carries no {inner_arch} libraries (splits: {detail}). "
+                "That is a mirror limit, not a broken download."
+            )
+            return False, f"incorrect_arch_libs: no {inner_arch} split in XAPK (found: {detail})"
 
         except (BadZipFile, OSError):
                 return False, "no_xapk"

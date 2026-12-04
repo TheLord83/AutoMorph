@@ -52,23 +52,29 @@ def main(project_root: Path, conf: dict) -> None:
 
         package_version_req, enabled_patches = result
         sources = project_root / "tools" / "automorph-data" / "app_sources.yaml"
-        download_list = check_patched_version(package_version_req, patched_dir, architecture, sources, force)
+        arch_by_package = {pkg: details.get('arch') for pkg, details in detailed_app_list.items()}
+        download_list = check_patched_version(package_version_req, patched_dir, architecture, sources, force, arch_by_package)
 
         if target_pkg:
             download_list = {k: v for k, v in download_list.items() if k == target_pkg}
 
         for package_name, details in download_list.items():
             scanned_repos = detailed_app_list[package_name]['repos']
-            result, attempt_details, patched_details = patch_piepline(package_name, details, downlader, morphe, enabled_patches, patched_dir, striplibs, force)            
+            package_arch = detailed_app_list[package_name].get('arch') or architecture
+            if package_arch != architecture:
+                logger.info(f"[*] {package_name}: using per-package architecture {package_arch}")
+            morphe.arch = package_arch
+            downlader.architecture = package_arch
+            result, attempt_details, patched_details = patch_piepline(package_name, details, downlader, morphe, enabled_patches, patched_dir, striplibs, force)
 
             resolved_applied = list(patched_details['repos']) if patched_details['repos'] else list(scanned_repos)
                 
             if not result:
                 logger.warning(f"[✗] Skipping {package_name}: patching could not be completed.")      
-                patch_failures[package_name] = {'target_versions': details.get('target_versions', []), 'arch': architecture, 'scanned_repos': scanned_repos, 'applied_repos': resolved_applied, 'attempts': attempt_details}
+                patch_failures[package_name] = {'target_versions': details.get('target_versions', []), 'arch': package_arch, 'scanned_repos': scanned_repos, 'applied_repos': resolved_applied, 'attempts': attempt_details}
                 continue       
 
-            patch_success[package_name] = {'dest': patched_details['output_dest'], 'arch': architecture, 'scanned_repos': scanned_repos, 'applied_repos': resolved_applied, 'strategy': patched_details['strat'], 'attempt': patched_details['attempt'], 'attempts': attempt_details}
+            patch_success[package_name] = {'dest': patched_details['output_dest'], 'arch': package_arch, 'scanned_repos': scanned_repos, 'applied_repos': resolved_applied, 'strategy': patched_details['strat'], 'attempt': patched_details['attempt'], 'attempts': attempt_details}
             
             if patched_details['attempt'] is not None:
                 patched[package_name] = patched_details
@@ -180,15 +186,16 @@ def parse_yaml(conf: dict) -> tuple:
             repo_name = match[0][2]
             repo_details[repo] = {'owner': owner, 'repo_name': repo_name, 'repo_type': repo_type}
 
-        detailed_app_list.setdefault(package_name, {}).update({'repos': repos, 'patch_aliases': aliase_map}) 
+        detailed_app_list.setdefault(package_name, {}).update({'repos': repos, 'patch_aliases': aliase_map, 'arch': package.get('arch')})
 
     return architecture, striplibs, detailed_app_list, repo_details, low_spec_mode, max_original_packages, max_patched_packages
 
-def check_patched_version(package_req: list, patched: Path, arch: str, sources: Path, force: bool):
+def check_patched_version(package_req: list, patched: Path, arch: str, sources: Path, force: bool, arch_by_package: dict | None = None):
     logger.debug(f"\npackage_req:\n{package_req}\n")
     needs_patching = {}
 
     for package_name, version_list in package_req.items():
+        package_arch = (arch_by_package or {}).get(package_name) or arch
         patched_package_path = patched / package_name
         first_it = True
 
@@ -200,7 +207,7 @@ def check_patched_version(package_req: list, patched: Path, arch: str, sources: 
 
             if version is None or str(version).strip().lower() in ("0.0.0", "any", "latest", "any / latest"):
                 logger.info(f" ├── [!] No version requirement for {package_name}. Looking for most up-to-date version for download...")
-                version_dict = apkpure_fetcher.get_latest_version(package_name, arch, sources)
+                version_dict = apkpure_fetcher.get_latest_version(package_name, package_arch, sources)
                 version = version_dict['version']
                 version_tup = version_dict['version'], True
 
