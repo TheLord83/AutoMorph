@@ -808,7 +808,16 @@ class Morphe:
         # numeric prefix survives into the APK, otherwise Obtainium's regex reads the
         # same number for every patch set and sees no update.
         if len(parts) == 3:
-            return f"{parts[0]}.{parts[1]}.{max(int(parts[2]) - 1, 0)}{applied}"
+            major, minor, patch = (int(p) for p in parts)
+            if patch > 0:
+                return f"{parts[0]}.{parts[1]}.{patch - 1}{applied}"
+            # Last component is zero: borrow instead of clamping to zero, so the
+            # stamped version still sorts below the original (1.0.0 -> 0.9.9.<count>).
+            if minor > 0:
+                return f"{major}.{minor - 1}.9.{applied}"
+            if major > 0:
+                return f"{major - 1}.9.9.{applied}"
+            return f"0.0.9.{applied}"
         if len(parts) == 2:
             # Two-part base: count the minor down and append the patch count, so
             # "355.10" becomes "355.962" (numerically newer than 355.10).
