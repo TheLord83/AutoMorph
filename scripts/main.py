@@ -12,6 +12,7 @@ import sys
 import apkpure_fetcher
 import logging
 import manager
+from version_path import version_slug
 
 logger = logging.getLogger(__name__)
 
@@ -231,14 +232,14 @@ def check_patched_version(package_req: list, patched: Path, arch: str, sources: 
                 first_it = False
                 continue
 
-            patched_version_path = patched_package_path / version
+            patched_version_path = patched_package_path / version_slug(version)
 
             stamped_dirs = []
             if patched_package_path.is_dir():
-                patterns = [f"{version}.*"]
-                parts = version.split(".")
-                if len(parts) == 3 and parts[2].isdigit():
-                    base = f"{parts[0]}.{parts[1]}.{max(int(parts[2]) - 1, 0)}"
+                patterns = [f"{version_slug(version)}.*"]
+                parts = version_slug(version).split(".")
+                if len(parts) >= 2 and parts[-1].isdigit():
+                    base = ".".join(parts[:-1] + [str(max(int(parts[-1]) - 1, 0))])
                     patterns.append(f"{base}[0-9]*")
                 for pattern in patterns:
                     stamped_dirs.extend(patched_package_path.glob(pattern))
@@ -252,7 +253,7 @@ def check_patched_version(package_req: list, patched: Path, arch: str, sources: 
         
             logger.info(" ├── Version directory exists. Checking for apk...")
 
-            filename = f"{package_name}_{version}_patched.apk"
+            filename = f"{package_name}_{version_slug(version)}_patched.apk"
             file_path = patched_version_path / filename
             if file_path.is_file():
                 
@@ -297,10 +298,11 @@ def _stamped_patterns(package_name: str, version: str) -> list[str]:
     component (<version>.<count>) and the current one, which counts the last component
     down by one and appends the count (<major>.<minor>.<last-1><count>).
     """
-    patterns = [f"{package_name}_{version}.*_patched.apk"]
-    parts = version.split(".")
-    if len(parts) == 3 and parts[2].isdigit():
-        base = f"{parts[0]}.{parts[1]}.{max(int(parts[2]) - 1, 0)}"
+    slug = version_slug(version)
+    patterns = [f"{package_name}_{slug}.*_patched.apk"]
+    parts = slug.split(".")
+    if len(parts) >= 2 and parts[-1].isdigit():
+        base = ".".join(parts[:-1] + [str(max(int(parts[-1]) - 1, 0))])
         patterns.append(f"{package_name}_{base}[0-9]*_patched.apk")
     return patterns
 
@@ -316,12 +318,12 @@ def patch_piepline(package_name, details, downloader, morphe, enabled_patches, p
             run = 1
             target_tuple = targets[patch_attempt]
             target_version = target_tuple[0]
-            patched_package = patched_dir / package_name / target_version / f"{package_name}_{target_version}_patched.apk"
+            patched_package = patched_dir / package_name / version_slug(target_version) / f"{package_name}_{version_slug(target_version)}_patched.apk"
         else:
             run = 2
             target_tuple = targets[(patch_attempt - len(targets))]
             target_version = target_tuple[0]
-            patched_package = patched_dir / package_name / target_version / f"{package_name}_{target_version}_patched.apk"
+            patched_package = patched_dir / package_name / version_slug(target_version) / f"{package_name}_{version_slug(target_version)}_patched.apk"
 
             if len(failed_downloads) == len(targets):
                 break

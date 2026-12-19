@@ -12,6 +12,7 @@ import logging
 from datetime import datetime
 from pyaxmlparser.axmlprinter import AXMLPrinter
 from zipfile import ZipFile
+from version_path import version_slug
 
 try:
     from version_stamp import rewrite_apk
@@ -492,7 +493,7 @@ class Morphe:
             return options_to_use
 
         app_options_dir = self.options_dir / package_name
-        output = app_options_dir / f"{package_name}_merge_options_{version_name}.json"
+        output = app_options_dir / f"{package_name}_merge_options_{version_slug(version_name)}.json"
         merged_bundles = []
         seen_shas = set()
         logger.info(f"\n[*] Creating merged options.json for {package_name}...")
@@ -799,6 +800,10 @@ class Morphe:
         last component down by one and appending the patch count keeps the string below
         the original while Obtainium's numeric comparison still sees a newer build.
         """
+        # A versionName may carry a path separator (Teams: "1416/1.0.0.2026223202").
+        # It cannot be used as a directory name and would also stop the numeric
+        # regex at the slash, so normalise the separators first.
+        current = version_slug(current)
         numeric = re.match(r"\d+(?:\.\d+)*", str(current or "").strip())
         if not numeric:
             return f"{current}.{applied}"
@@ -822,20 +827,24 @@ class Morphe:
             # Two-part base: count the minor down and append the patch count, so
             # "355.10" becomes "355.962" (numerically newer than 355.10).
             return f"{parts[0]}.{max(int(parts[1]) - 1, 0)}{applied}"
+        if len(parts) > 3 and parts[-1].isdigit():
+            # Multi-part base (Teams: 1416.1.0.0.2026223202): count the last part
+            # down and append the patch count, same rule as the three-part name.
+            return ".".join(parts[:-1] + [f"{max(int(parts[-1]) - 1, 0)}{applied}"])
         return f"{numeric.group(0)}.{applied}"
 
     def rename_version_dir(self, apk: Path, old_version: str, new_version: str) -> Path:
         """Moves the APK into a folder named after the stamped version."""
         old_dir = apk.parent
-        if old_dir.name != old_version:
+        if old_dir.name != version_slug(old_version):
             return apk
 
-        new_dir = old_dir.parent / new_version
+        new_dir = old_dir.parent / version_slug(new_version)
         if new_dir.exists():
             shutil.rmtree(new_dir)
         old_dir.rename(new_dir)
 
-        new_name = f"{old_dir.parent.name}_{new_version}_patched.apk"
+        new_name = f"{old_dir.parent.name}_{version_slug(new_version)}_patched.apk"
         target = new_dir / new_name
         if apk.exists():
             apk.rename(new_dir / apk.name)
@@ -931,15 +940,16 @@ class Morphe:
         if striplibs:
             cmd += ["--striplibs", self.arch]
 
-        output_dest = self.patched_dir / package_name / version_name / f"{package_name}_{version_name}_patched.apk"
+        version_dir_name = version_slug(version_name)
+        output_dest = self.patched_dir / package_name / version_dir_name / f"{package_name}_{version_dir_name}_patched.apk"
         output_dest.parent.mkdir(parents=True, exist_ok=True)
         result_dest = output_dest.parent / "result.json"
-        version_dir = self.original_dir / package_name / version_name
+        version_dir = self.original_dir / package_name / version_dir_name
         candidate_names = (
             f"{package_name}.xapk",
             f"{package_name}.apk",
-            f"{package_name}-{version_name}.xapk",
-            f"{package_name}-{version_name}.apk",
+            f"{package_name}-{version_dir_name}.xapk",
+            f"{package_name}-{version_dir_name}.apk",
         )
         input_package = next((version_dir / name for name in candidate_names if (version_dir / name).is_file()), None)
 

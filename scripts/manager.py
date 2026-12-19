@@ -9,6 +9,10 @@ import hashlib
 from zipfile import ZipFile
 from pyaxmlparser.axmlprinter import AXMLPrinter
 import re
+try:
+    from version_path import version_slug
+except ImportError:
+    from scripts.version_path import version_slug
 
 try:
     from migrate_patched_json import migrate_patched_json
@@ -237,7 +241,10 @@ class Cleaner:
         versions = self.patched_results.get(package_name)
         if versions:
             used_versions = [x.name for x in used_folders]
-            remove_from_json = [version for version in versions if version not in used_versions]
+            remove_from_json = [
+                version for version in versions
+                if version not in used_versions and version_slug(version) not in used_versions
+            ]
             
             if remove_from_json:
                 self.rm_from_patched_json(remove_from_json, package_name)    

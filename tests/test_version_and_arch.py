@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from downloader import Downloader  # noqa: E402
 from morphe import Morphe  # noqa: E402
+from version_path import version_slug, versions_match  # noqa: E402
 
 
 def test_version_tuple_plain() -> None:
@@ -196,3 +197,27 @@ def test_stamped_version_drops_the_channel_suffix() -> None:
 
 def test_stamped_version_unparseable() -> None:
     assert Morphe.stamped_version("latest", 5) == "latest.5"
+
+
+def test_version_slug_turns_path_separator_into_dot() -> None:
+    # Teams ships versionName "1416/1.0.0.2026223202"; a literal slash would
+    # split one version folder into nested directories.
+    assert version_slug("1416/1.0.0.2026223202") == "1416.1.0.0.2026223202"
+    assert "/" not in version_slug("a/b")
+
+
+def test_versions_match_accepts_mirror_label_for_composite_version() -> None:
+    # The mirror calls the build "1416" while the manifest carries the full name.
+    assert versions_match("1416/1.0.0.2026223202", "1416")
+    assert versions_match("1416", "1416/1.0.0.2026223202")
+    # Two different builds sharing the leading label must not compare equal.
+    assert not versions_match("1416/1.0.0.2026223202", "1416/1.0.0.2026152302")
+
+
+def test_stamped_version_composite_with_separator() -> None:
+    stamped = Morphe.stamped_version("1416/1.0.0.2026223202", 1)
+
+    assert "/" not in stamped
+    assert stamped == "1416.1.0.0.20262232011"
+    assert stamped < "1416/1.0.0.2026223202"
+    assert Morphe.stamped_version("1416/1.0.0.2026223202", 2) != stamped

@@ -10,6 +10,7 @@ from pathlib import Path
 from zipfile import ZipFile, BadZipFile, ZIP_DEFLATED
 from pyaxmlparser import APK
 import logging
+from version_path import version_slug, versions_match
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +137,7 @@ class Downloader:
         else:
             found, vc, vn = self.goopdl_latest(package_name, arch)
         
-        if found and vn == version_name:
+        if found and (vn == version_name or versions_match(vn, version_name)):
             result, reason = self.goopdl(package_name, arch, vc, outer_dir, split_dir)
             
             if result:
@@ -455,7 +456,7 @@ class Downloader:
 
                         normalised_detected_version = self.normalise_version_name(detected_version)
                         
-                        if detected_version == version_name or normalised_detected_version == version_name:
+                        if versions_match(detected_version, version_name) or normalised_detected_version == version_name:
                             logger.info(f" ├── Base APK matches target version ({version_name})")
                             version_code = APK(apk_bytes, raw=True).version_code
                             return True, version_code
@@ -502,7 +503,7 @@ class Downloader:
 
         normalise_detected_version = self.normalise_version_name(detected_version)
 
-        if detected_version == target_version or normalise_detected_version == target_version:
+        if versions_match(detected_version, target_version) or normalise_detected_version == target_version:
             logger.info(f" ├── [✓] Base APK matches target version ({target_version})")
             version_code = APK(package).version_code
             return True, version_code
@@ -547,7 +548,7 @@ class Downloader:
         shutil.move(source_dir, destination_dir)
             
     def make_dir(self, package_name: str, version: str) -> Path:
-        download_dir = self.org_path / package_name / version
+        download_dir = self.org_path / package_name / version_slug(version)
         download_dir.mkdir(parents=True, exist_ok=True)
         return Path(download_dir)
 
