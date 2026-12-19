@@ -192,7 +192,7 @@ def parse_yaml(conf: dict) -> tuple:
             repo_name = match[0][2]
             repo_details[repo] = {'owner': owner, 'repo_name': repo_name, 'repo_type': repo_type}
 
-        detailed_app_list.setdefault(package_name, {}).update({'repos': repos, 'patch_aliases': aliase_map, 'arch': package.get('arch')})
+        detailed_app_list.setdefault(package_name, {}).update({'repos': repos, 'patch_aliases': aliase_map, 'arch': package.get('arch'), 'keep_version_name': bool(package.get('keep_version_name', False))})
 
     return architecture, striplibs, detailed_app_list, repo_details, low_spec_mode, max_original_packages, max_patched_packages
 

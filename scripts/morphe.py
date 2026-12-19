@@ -951,10 +951,18 @@ class Morphe:
             subprocess.run(cmd, capture_output=True, text=True, check=True)
 
             if output_dest.is_file():
-                output_dest = self.stamp_version(output_dest, result_dest)
-                # The stamp renames the version folder, so the result file that the
-                # registry and the notification read lives next to the new APK now.
-                result_dest = output_dest.parent / "result.json"
+                if self.detailed_patch_list.get(package_name, {}).get('keep_version_name', False):
+                    # Keep the upstream versionName so the patched build shows the same
+                    # version as the store release. Re-sign anyway so the APK carries the
+                    # Morphe keystore certificate like every other AutoMorph build.
+                    logger.info(f" └── [✓] Version kept as published: {version_name}")
+                    if not self.sign_apk(output_dest):
+                        logger.warning(" └── [!] Re-signing failed, the APK keeps the Morphe CLI signature.")
+                else:
+                    output_dest = self.stamp_version(output_dest, result_dest)
+                    # The stamp renames the version folder, so the result file that the
+                    # registry and the notification read lives next to the new APK now.
+                    result_dest = output_dest.parent / "result.json"
                 now = datetime.now()
                 timestamp = now.strftime("%Y-%m-%d %H:%M:%S")
                 time_ms = int(now.timestamp() * 1000)
