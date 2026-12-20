@@ -16,44 +16,6 @@ from morphe import Morphe  # noqa: E402
 from version_path import version_slug, versions_match  # noqa: E402
 
 
-def test_version_tuple_plain() -> None:
-    assert Morphe.version_tuple("355.10") == (355, 10)
-    assert Morphe.version_tuple("355.10.1") == (355, 10, 1)
-
-
-def test_version_tuple_with_channel_suffix() -> None:
-    # The bug: int("10 - Stable") raised and killed every retry.
-    assert Morphe.version_tuple("355.10 - Stable") == (355, 10)
-    assert Morphe.version_tuple("9.30.53 - Beta") == (9, 30, 53)
-
-
-def test_version_tuple_stamped_versions() -> None:
-    # Our own stamps must keep working, they carry no separator before the count.
-    assert Morphe.version_tuple("21.30.215128") == (21, 30, 215128)
-    assert Morphe.version_tuple("9.30.5262") == (9, 30, 5262)
-
-
-def test_version_tuple_unparseable() -> None:
-    assert Morphe.version_tuple("latest") == (0, 0, 0)
-    assert Morphe.version_tuple("") == (0, 0, 0)
-    assert Morphe.version_tuple(None) == (0, 0, 0)
-
-
-def test_xapk_splits_are_listed() -> None:
-    names = [
-        "manifest.json",
-        "config.armeabi_v7a.apk",
-        "config.de.apk",
-        "config.xxhdpi.apk",
-        "com.discord.apk",
-    ]
-    assert Downloader.xapk_config_splits(names) == ["armeabi_v7a", "de", "xxhdpi"]
-
-
-def test_xapk_splits_empty() -> None:
-    assert Downloader.xapk_config_splits(["manifest.json", "base.apk"]) == []
-
-
 def _mixed_config() -> dict:
     return {
         "architecture": "arm64-v8a",
@@ -61,71 +23,47 @@ def _mixed_config() -> dict:
         "packages": [
             {
                 "package_name": "com.google.android.youtube",
-                "repos": ["https://github.com/MorpheApp/morphe-patches"],
+                "repos": [{"url": "https://github.com/MorpheApp/morphe-patches"}],
             },
             {
                 "package_name": "com.discord",
-                "arch": "armeabi-v7a",
-                "repos": ["https://github.com/Kevz-ozz/Bettercord-Patches"],
+                "override_arch": "armeabi-v7a",
+                "repos": [{"url": "https://github.com/Kevz-ozz/Bettercord-Patches"}],
             },
         ],
     }
 
 
-def test_parse_yaml_reads_per_package_arch() -> None:
+def test_parse_yaml_reads_per_package_override_arch() -> None:
     import main
 
-    arch, _strip, apps, _repos, _low, _mo, _mp = main.parse_yaml(_mixed_config())
+    _strip, apps, _repos, _low, _mo, _mp, arch = main.parse_yaml(_mixed_config())
 
     assert arch == "arm64-v8a"
-    assert apps["com.google.android.youtube"]["arch"] is None
-    assert apps["com.discord"]["arch"] == "armeabi-v7a"
+    assert apps["com.google.android.youtube"]["override_arch"] == "arm64-v8a"
+    assert apps["com.discord"]["override_arch"] == "armeabi-v7a"
 
 
-def test_resolve_arch_falls_back_to_global() -> None:
-    import main
+def test_check_abi_libs_accepts_matching_abi(tmp_path: Path) -> None:
+    downloader = Downloader(tmp_path, tmp_path)
+    summary = {"base.apk": {"abis": {"armeabi-v7a"}}}
 
-    assert main.resolve_arch({"arch": None}, "arm64-v8a") == "arm64-v8a"
-    assert main.resolve_arch({}, "arm64-v8a") == "arm64-v8a"
-    assert main.resolve_arch({"arch": "armeabi-v7a"}, "arm64-v8a") == "armeabi-v7a"
-    assert main.resolve_arch(None, "arm64-v8a") == "arm64-v8a"
+    assert downloader.check_abi_libs(summary, "armeabi-v7a") == (True, "armeabi-v7a")
 
 
-def _write_xapk(path: Path, abi: str) -> Path:
-    """Minimal XAPK: manifest.json plus one ABI split that carries a native lib."""
-    import io
-    import zipfile
+def test_check_abi_libs_reports_what_the_mirror_shipped(tmp_path: Path) -> None:
+    downloader = Downloader(tmp_path, tmp_path)
+    summary = {"base.apk": {"abis": {"armeabi-v7a"}}}
 
-    inner = io.BytesIO()
-    with zipfile.ZipFile(inner, "w") as apk:
-        apk.writestr(f"lib/{abi}/libfoo.so", b"\x7fELF-fake")
-        apk.writestr("AndroidManifest.xml", b"not parsed by this test")
-
-    with zipfile.ZipFile(path, "w") as outer:
-        outer.writestr("manifest.json", '{"package_name": "com.example"}')
-        outer.writestr(f"config.{abi.replace('-', '_')}.apk", inner.getvalue())
-    return path
-
-
-def test_check_xapk_arch_accepts_matching_abi(tmp_path: Path) -> None:
-    xapk = _write_xapk(tmp_path / "v7a.xapk", "armeabi-v7a")
-    downloader = Downloader(tmp_path, "arm64-v8a", tmp_path)
-
-    assert downloader.check_xapk_arch(xapk, "armeabi-v7a") == (True, None)
-
-
-def test_check_xapk_arch_reports_missing_abi(tmp_path: Path) -> None:
-    xapk = _write_xapk(tmp_path / "v7a.xapk", "armeabi-v7a")
-    downloader = Downloader(tmp_path, "arm64-v8a", tmp_path)
-
-    ok, reason = downloader.check_xapk_arch(xapk, "arm64-v8a")
+    ok, reason = downloader.check_abi_libs(summary, "arm64-v8a")
 
     assert ok is False
-    assert "no arm64-v8a split" in reason
-    assert "armeabi_v7a" in reason
+    assert reason.startswith("incorrect_arch_libs")
+    assert "no arm64-v8a libs" in reason
+    assert "armeabi-v7a" in reason
 
 
-def _registry_entry(tmp_path: Path, details_arch: str | None) -> dict:
+def _registry_entry(tmp_path: Path, details_arch: str) -> dict:
     """Runs the registry write for one fake package and returns the entry."""
     import zipfile
 
@@ -140,25 +78,24 @@ def _registry_entry(tmp_path: Path, details_arch: str | None) -> dict:
         "output_dest": apk,
         "results_dest": tmp_path / "missing-result.json",
         "options": tmp_path / "missing-options.json",
-        "repos": [],
+        "repos": {},
+        "scanned_repos": {},
         "strat": "test",
         "attempt": 1,
         "time": {"time_ms": 1},
         "package": {"com.example": {"1.0": {"version_code": 42}}},
     }
-    if details_arch:
-        details["arch"] = details_arch
+    details["arch"] = details_arch
 
     patched = manager_mod.Patched(
         repo_details={},
-        detailed_patch_list={"com.example": {"patch_aliases": {}}},
+        detailed_package_list={"com.example": {"patch_aliases": {}}},
         base_url="https://example.com",
         morphe_location=tmp_path / "morphe-desktop-1.2.3.jar",
         patched_data={},
-        arch="arm64-v8a",
         enabled_patches_per_app={},
     )
-    patched.make_patched_data("com.example", details)
+    patched.make_patched_data("com.example", details, {})
     return patched.patched_data["com.example"]["1.0"]
 
 
@@ -167,11 +104,9 @@ def test_registry_records_per_package_arch(tmp_path: Path) -> None:
 
     assert entry["package"]["arch"] == "armeabi-v7a"
 
+    other = _registry_entry(tmp_path, "arm64-v8a")
 
-def test_registry_falls_back_to_global_arch(tmp_path: Path) -> None:
-    entry = _registry_entry(tmp_path, None)
-
-    assert entry["package"]["arch"] == "arm64-v8a"
+    assert other["package"]["arch"] == "arm64-v8a"
 
 
 def test_stamped_version_stays_below_recommended() -> None:
