@@ -109,6 +109,67 @@ def test_registry_records_per_package_arch(tmp_path: Path) -> None:
     assert other["package"]["arch"] == "arm64-v8a"
 
 
+def test_registry_key_follows_stamped_manifest(tmp_path: Path, monkeypatch) -> None:
+    """A stamped build must be keyed by the version it carries, not the source one.
+
+    The cleaner drops registry entries without a matching version folder, so keying
+    by the source version deletes the fresh entry and leaves the stale old one.
+    """
+    import zipfile
+
+    import manager as manager_mod
+
+    apk = tmp_path / "com.example_0.9.9.3_arm64-v8a_patched.apk"
+    with zipfile.ZipFile(apk, "w") as z:
+        z.writestr("classes.dex", b"dex\n035\x00")
+        z.writestr("AndroidManifest.xml", b"stub")
+
+    class _Root:
+        attrib = {
+            "package": "com.example",
+            "{http://schemas.android.com/apk/res/android}versionCode": "43",
+            "{http://schemas.android.com/apk/res/android}versionName": "0.9.9.3",
+        }
+
+        def find(self, _name):
+            return None
+
+    class _Printer:
+        def __init__(self, _data):
+            pass
+
+        def get_xml_obj(self):
+            return _Root()
+
+    monkeypatch.setattr(manager_mod, "AXMLPrinter", _Printer)
+
+    details = {
+        "version_name": "1.0.0",
+        "output_dest": apk,
+        "results_dest": tmp_path / "missing-result.json",
+        "options": tmp_path / "missing-options.json",
+        "repos": {},
+        "scanned_repos": {},
+        "strat": "test",
+        "attempt": 1,
+        "time": {"time_ms": 1},
+        "arch": "arm64-v8a",
+        "package": {"com.example": {"1.0.0": {"version_code": 42}}},
+    }
+    patched = manager_mod.Patched(
+        repo_details={},
+        detailed_package_list={"com.example": {"patch_aliases": {}}},
+        base_url="https://example.com",
+        morphe_location=tmp_path / "morphe-desktop-1.2.3.jar",
+        patched_data={},
+        enabled_patches_per_app={},
+    )
+
+    patched.make_patched_data("com.example", details, {})
+
+    assert list(patched.patched_data["com.example"]) == ["0.9.9.3"]
+
+
 def test_stamped_version_stays_below_recommended() -> None:
     # The experimental notice compares lexicographically against the recommended
     # version, so the stamp has to sort below it while growing per patch set.

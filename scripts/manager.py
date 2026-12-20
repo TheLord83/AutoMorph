@@ -161,6 +161,13 @@ class Patched:
             patched_package_name = package_name
             patched_version_code = version_code
 
+        # The registry key has to be the version the build actually carries. Stamping
+        # renames the APK's version folder to the stamped name, and the cleaner drops
+        # every registry entry whose key has no matching folder; keyed by the source
+        # version it would delete the fresh entry right away and leave only the stale
+        # pre-build entry behind.
+        registry_version = str(patched_version_name)
+
         clean_base = self.base_url.rstrip("/")
         repo_base = clean_base if clean_base.endswith("/repo") else f"{clean_base}/repo"
         relative_path = details['output_dest'].as_posix().split('/patched/', 1)[-1]
@@ -169,7 +176,7 @@ class Patched:
         morphe = re.search(r"(\d+\.\d+\.\d+)", self.morphe_location.resolve().name) 
         morphe_version = morphe.group(1) if morphe else "Unknown"
 
-        self.patched_data.setdefault(package_name, {})[clean_version_name] = {
+        self.patched_data.setdefault(package_name, {})[registry_version] = {
             'metadata': {
                 **details['time'],
                 'icon_url': icon_url,
