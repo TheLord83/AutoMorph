@@ -1450,7 +1450,8 @@ def _ensure_obtainium_files(base_url: str) -> tuple[Path, Path]:
         try:
             with open(index_file, "r", encoding="utf-8") as f:
                 idx = json.load(f)
-                if idx.get("repo", {}).get("address") != base_url:
+                expected_address = base_url if base_url.endswith("/repo") else f"{base_url}/repo"
+                if idx.get("repo", {}).get("address") != expected_address:
                     needs_rebuild = True
         except Exception:
             needs_rebuild = True
