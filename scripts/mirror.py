@@ -1,25 +1,31 @@
 """Mirror apps: upstream APKs served through the AutoMorph feed without patching.
 
-Some apps only need to be distributed next to the patched ones. microG is the
-case this was built for: YouTube and YouTube Music nag when the installed
-microG Services (`com.google.android.gms`) is older than what the patches
-expect, and updating it means installing a release APK from the microG GitHub
-repository. Importing that as a second source in Obtainium works but means two
-places to maintain; a mirror entry keeps everything in the one feed.
+Some apps only need to be distributed next to the patched ones. The case this
+was built for is MicroG RE (`app.revanced.android.gms`), the microG fork that
+Morphe's YouTube patches expect: YouTube and YouTube Music nag when the
+installed MicroG is older than the patches, and the download is a release APK
+from the MorpheApp/MicroG-RE GitHub repository. Importing that as a second
+source in Obtainium works but means two places to maintain; a mirror entry
+keeps everything in the one feed.
 
 A mirror package has no patch repositories and no Morphe run. It carries the
 GitHub repository and the asset name pattern to pick from the newest stable
 release:
 
     packages:
-      - package_name: com.google.android.gms
-        display_name: "microG Services"
+      - package_name: app.revanced.android.gms
+        display_name: "MicroG RE"
         mirror:
           source: github
-          repo: microG/GmsCore
-          asset: "com.google.android.gms-*.apk"
-          app_id: com.google.android.gms      # optional Obtainium/F-Droid id
+          repo: MorpheApp/MicroG-RE
+          asset: "microg-*-icon-arm64-v8a.apk"
           pre-release: false                  # optional, include pre-releases
+
+The config key must be the package name the APK itself carries; the mirror
+refuses an asset whose manifest package differs, so a wrong app can never end
+up in the feed under the right id. Version name, versionCode, min/target SDK
+and the ABI list are read from the downloaded APK, not guessed from the asset
+name.
 
 The downloaded APK is stored untouched below apps/patched/<package>/<version>/
 in the same layout the patched builds use, and its registry entry carries an
@@ -60,6 +66,27 @@ def write_json(data: dict, file: Path) -> None:
     file.parent.mkdir(parents=True, exist_ok=True)
     with file.open("w", encoding="utf-8") as fh:
         json.dump(data, fh, indent=2)
+
+
+def _apk_metadata(apk_path: Path) -> dict:
+    """Reads package, versions, SDK levels and ABIs from the downloaded APK."""
+    from pyaxmlparser import APK
+
+    apk = APK(str(apk_path))
+    abis = set()
+    with ZipFile(apk_path, "r") as archive:
+        for name in archive.namelist():
+            parts = name.split("/")
+            if len(parts) >= 3 and parts[0] == "lib" and parts[2]:
+                abis.add(parts[1])
+    return {
+        "package": str(apk.package),
+        "version_name": str(apk.version_name),
+        "version_code": int(apk.version_code),
+        "min_sdk": apk.get_min_sdk_version(),
+        "target_sdk": apk.get_target_sdk_version(),
+        "nativecode": sorted(abis),
+    }
 
 
 def _hash_file(path: Path) -> str:
@@ -234,19 +261,6 @@ def mirror_apk(package_name: str, details: dict, base_url: str, patched_dir: Pat
         return False, f"{package_name}: no release asset in {repo} matches {pattern}"
     release, asset = chosen
 
-    version_name = str(asset["name"])
-    # microG names its APK com.google.android.gms-252432036.apk: the build number
-    # is the version. A leading package name is stripped, the number becomes the
-    # version name so Obtainium sorts it numerically.
-    stem = re.sub(r"\.apk$", "", version_name, flags=re.I)
-    match = re.search(r"-(\d+(?:\.\d+)*)(?:-hw|-user)?$", stem)
-    if match and not re.match(r"\d+(?:\.\d+)*$", stem):
-        # Name pattern "<package>-<build>[.apk]" (microG): the trailing number is
-        # the build, the project version comes from the release tag.
-        version_name = release.get("tag_name") or match.group(1)
-    elif re.match(r"\d+(?:\.\d+)*$", stem):
-        version_name = stem
-
     # patched.json is the only registry. A mirror entry lives under its own
     # package key, so the patched-app cleaner never touches it.
     patched_data = read_json(state_dir / "patched.json") or {}
@@ -257,11 +271,9 @@ def mirror_apk(package_name: str, details: dict, base_url: str, patched_dir: Pat
         if known and upstream.get("release_tag") == release.get("tag_name") and upstream.get("asset") == asset["name"]:
             return False, f"{package_name}: {release.get('tag_name')} already mirrored"
 
-    slug = version_slug(version_name)
-    target_dir = patched_dir / package_name / slug
-    target_dir.mkdir(parents=True, exist_ok=True)
-    apk_path = target_dir / f"{package_name}_{slug}_{mirror.get('label') or 'upstream'}.apk"
-    tmp_path = target_dir / f".{apk_path.name}.part"
+    staging_dir = patched_dir / package_name
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    tmp_path = staging_dir / f".{asset['name']}.part"
 
     logger.info(f"[*] Mirroring {package_name} from {repo} {release.get('tag_name')} ({asset['name']})")
     try:
@@ -282,6 +294,17 @@ def mirror_apk(package_name: str, details: dict, base_url: str, patched_dir: Pat
         tmp_path.unlink(missing_ok=True)
         return False, f"{package_name}: sha256 mismatch against release digest"
 
+    meta = _apk_metadata(tmp_path)
+    if meta["package"] != package_name:
+        tmp_path.unlink(missing_ok=True)
+        return False, (f"{package_name}: asset {asset['name']} belongs to package "
+                       f"{meta['package']}, not {package_name}")
+
+    version_name = meta["version_name"] or str(release.get("tag_name") or "")
+    slug = version_slug(version_name)
+    target_dir = patched_dir / package_name / slug
+    target_dir.mkdir(parents=True, exist_ok=True)
+    apk_path = target_dir / f"{package_name}_{slug}_{mirror.get('label') or 'upstream'}.apk"
     tmp_path.replace(apk_path)
     old_location = (previous or {}).get("file", {}).get("location") if isinstance(previous, dict) else None
     old_version = (previous or {}).get("package", {}).get("patched_version_name") if isinstance(previous, dict) else None
@@ -292,8 +315,10 @@ def mirror_apk(package_name: str, details: dict, base_url: str, patched_dir: Pat
         "version_name": version_name,
         "clean_name": details.get("display_name") or package_name,
         "app_id": mirror.get("app_id") or package_name,
-        "version_code": int(match.group(1)[-9:]) if match and match.group(1).isdigit() else None,
-        "arch": mirror.get("arch") or details.get("override_arch"),
+        "version_code": meta["version_code"],
+        "arch": meta["nativecode"] or mirror.get("arch") or details.get("override_arch"),
+        "min_sdk": meta["min_sdk"],
+        "target_sdk": meta["target_sdk"],
         "summary": mirror.get("summary") or "Unmodified upstream build, mirrored by AutoMorph",
         "sha256": sha,
         "repo": repo,

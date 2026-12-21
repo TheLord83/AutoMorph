@@ -42,6 +42,21 @@ def test_pick_asset_takes_the_unhw_apk_not_the_asc(monkeypatch) -> None:
     assert asset["name"] == "com.google.android.gms-252432036.apk"
 
 
+def test_pick_asset_selects_microg_re_arm64_icon_variant() -> None:
+    import mirror
+
+    release = _release("7.6.2", [
+        ("microg-7.6.2.apk", 113_704_551),
+        ("microg-7.6.2-icon-armeabi-v7a.apk", 44_050_433),
+        ("microg-7.6.2-icon-arm64-v8a.apk", 46_270_451),
+        ("microg-7.6.2-noicon-arm64-v8a.apk", 46_270_451),
+    ])
+
+    asset = mirror.pick_asset(release, "microg-*-icon-arm64-v8a.apk")
+
+    assert asset["name"] == "microg-7.6.2-icon-arm64-v8a.apk"
+
+
 def test_pick_release_skips_prereleases_and_old_assets(monkeypatch) -> None:
     import mirror
 
