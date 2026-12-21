@@ -68,6 +68,13 @@ def write_json(data: dict, file: Path) -> None:
         json.dump(data, fh, indent=2)
 
 
+def _as_int(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return value
+
+
 def _apk_metadata(apk_path: Path) -> dict:
     """Reads package, versions, SDK levels and ABIs from the downloaded APK."""
     from pyaxmlparser import APK
@@ -83,8 +90,8 @@ def _apk_metadata(apk_path: Path) -> dict:
         "package": str(apk.package),
         "version_name": str(apk.version_name),
         "version_code": int(apk.version_code),
-        "min_sdk": apk.get_min_sdk_version(),
-        "target_sdk": apk.get_target_sdk_version(),
+        "min_sdk": _as_int(apk.get_min_sdk_version()),
+        "target_sdk": _as_int(apk.get_target_sdk_version()),
         "nativecode": sorted(abis),
     }
 

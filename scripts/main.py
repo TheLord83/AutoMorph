@@ -261,7 +261,13 @@ def parse_yaml(conf: dict) -> tuple:
             channel_key = 'pre-release' if r.get('pre-release') else 'latest'
             repo_details[repo]['channels'][channel_key] = True
 
-        entry = {'repos': reps, 'patch_aliases': aliase_map, 'override_arch': override_arch, 'keep_version_name': bool(package.get('keep_version_name', False))}
+        entry = {
+            'repos': reps,
+            'patch_aliases': aliase_map,
+            'override_arch': override_arch,
+            'keep_version_name': bool(package.get('keep_version_name', False)),
+            'display_name': str(package.get('display_name') or '').strip(),
+        }
         if isinstance(package.get('mirror'), dict):
             entry['mirror'] = package['mirror']
         detailed_app_list.setdefault(package_name, {}).update(entry)

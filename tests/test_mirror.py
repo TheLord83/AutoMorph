@@ -121,6 +121,7 @@ def test_parse_yaml_carries_mirror_block() -> None:
     assert apps["com.google.android.gms"]["mirror"]["repo"] == "microG/GmsCore"
     assert apps["com.google.android.youtube"].get("mirror") is None
     assert apps["com.google.android.gms"]["repos"] == {}
+    assert apps["com.google.android.gms"]["display_name"] == "microG Services"
 
 
 def test_mirror_entry_publishes_without_patch_block(tmp_path: Path) -> None:
