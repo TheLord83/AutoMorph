@@ -327,10 +327,9 @@ def check_patched_version(package_req: dict, patched: Path, sources: Path, force
 
             stamped_dirs = []
             if patched_package_path.is_dir():
-                patterns = [f"{version_slug(version)}.*"]
-                parts = version_slug(version).split(".")
-                if len(parts) >= 2 and parts[-1].isdigit():
-                    base = ".".join(parts[:-1] + [str(max(int(parts[-1]) - 1, 0))])
+                patterns = []
+                for base in _stamped_bases(str(version)):
+                    patterns.append(f"{base}.*")
                     patterns.append(f"{base}[0-9]*")
                 for pattern in patterns:
                     stamped_dirs.extend(patched_package_path.glob(pattern))
@@ -389,18 +388,50 @@ def check_patched_version(package_req: dict, patched: Path, sources: Path, force
 
     return needs_patching
 
+def _stamped_bases(version: str) -> list[str]:
+    """Prefixes a stamped version can start with for an upstream version.
+
+    Mirrors Morphe.stamped_version: the patch count is appended as a fourth
+    component (<version>.<count>) or the last component counts down by one and
+    the count is appended (<major>.<minor>.<last-1><count>). When the last
+    component is zero the stamp borrows instead of clamping to zero
+    (1.0.0 -> 0.9.9.<count>, 1.2.0 -> 1.1.9.<count>), so that prefix has to be
+    searched too, otherwise a stamped build is never recognised and the package
+    is rebuilt on every scheduled run.
+    """
+    numeric = re.match(r"\d+(?:\.\d+)*", str(version or "").strip())
+    if not numeric:
+        return []
+    parts = numeric.group(0).split(".")
+    bases = [numeric.group(0)]
+    if len(parts) == 3:
+        major, minor, patch = (int(p) for p in parts)
+        if patch > 0:
+            bases.append(f"{parts[0]}.{parts[1]}.{patch - 1}")
+        elif minor > 0:
+            bases.append(f"{major}.{minor - 1}.9")
+        elif major > 0:
+            bases.append(f"{major - 1}.9.9")
+        else:
+            bases.append("0.0.9")
+    elif len(parts) == 2 and parts[-1].isdigit():
+        bases.append(f"{parts[0]}.{max(int(parts[-1]) - 1, 0)}")
+    elif len(parts) > 3 and parts[-1].isdigit():
+        bases.append(".".join(parts[:-1] + [str(max(int(parts[-1]) - 1, 0))]))
+    return bases
+
+
 def _stamped_patterns(package_name: str, version: str, arch: str) -> list[str]:
     """Glob patterns for builds whose versionName was stamped after patching.
 
     Covers both schemes that exist in the field: the patch count appended as a fourth
     component (<version>.<count>) and the current one, which counts the last component
-    down by one and appends the count (<major>.<minor>.<last-1><count>).
+    down by one and appends the count (<major>.<minor>.<last-1><count>), including the
+    borrowed form for versions that end in zero.
     """
-    slug = version_slug(version)
-    patterns = [f"{package_name}_{slug}.*_{arch}_patched.apk"]
-    parts = slug.split(".")
-    if len(parts) >= 2 and parts[-1].isdigit():
-        base = ".".join(parts[:-1] + [str(max(int(parts[-1]) - 1, 0))])
+    patterns = []
+    for base in _stamped_bases(version):
+        patterns.append(f"{package_name}_{base}.*_{arch}_patched.apk")
         patterns.append(f"{package_name}_{base}[0-9]*_{arch}_patched.apk")
     return patterns
 
