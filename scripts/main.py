@@ -12,6 +12,7 @@ import sys
 import apkpure_fetcher
 import logging
 import manager
+import mirror
 import json
 from version_path import version_slug
 try:
@@ -26,6 +27,8 @@ def main(project_root: Path, conf: dict) -> None:
     patch_success = {}
     patch_failures = {}
     patched = {}
+    mirror_success = {}
+    mirror_executed = False
     init_completed = False
     patch_executed = False
 
@@ -39,6 +42,7 @@ def main(project_root: Path, conf: dict) -> None:
 
         state_dir = project_root / "tools" / "automorph-data" / "state"
         patched_json = state_dir / "patched.json"
+        index_file = state_dir / "index-v2.json"
 
         if not patched_json.is_file():
             manager.remake_patched(project_root, base_url, patched_json, patched_dir)
@@ -69,25 +73,50 @@ def main(project_root: Path, conf: dict) -> None:
             else:
                 logger.warning(f"[!] Target package '{target_pkg}' not found in configured apps list.")
         
-        morphe = Morphe(project_root, original_dir, detailed_app_list, repo_details, low_spec_mode, force, base_url, patched_data)
+        mirror_packages = {name: details for name, details in detailed_app_list.items() if mirror.is_mirror_package(details)}
+        patch_packages = {name: details for name, details in detailed_app_list.items() if name not in mirror_packages}
+
+        package_version_req, enabled_patches = {}, {}
         downloader = Downloader(original_dir, project_root)
-        
-        result = morphe.package_req_main()
-
-        if not result:
-            return
-
-        package_version_req, enabled_patches = result
+        if patch_packages:
+            morphe = Morphe(project_root, original_dir, patch_packages, repo_details, low_spec_mode, force, base_url, patched_data)
+            result = morphe.package_req_main()
+            if result:
+                package_version_req, enabled_patches = result
+        else:
+            morphe = None
         sources = project_root / "tools" / "automorph-data" / "app_sources.yaml"
 
-        if target_pkg and target_ver and target_pkg in detailed_app_list:
-            download_list = make_download_list(target_pkg, detailed_app_list, package_version_req, target_ver, downloader)
-        
-        else:
-            download_list = check_patched_version(package_version_req, patched_dir, sources, force, detailed_app_list, morphe)
+        if package_version_req:
+            if target_pkg and target_ver and target_pkg in detailed_app_list:
+                download_list = make_download_list(target_pkg, detailed_app_list, package_version_req, target_ver, downloader)
 
-        if target_pkg:
-            download_list = {k: v for k, v in download_list.items() if k == target_pkg}
+            else:
+                download_list = check_patched_version(package_version_req, patched_dir, sources, force, detailed_app_list, morphe)
+
+            if target_pkg:
+                download_list = {k: v for k, v in download_list.items() if k == target_pkg}
+        else:
+            download_list = {}
+
+        # Mirrors run on their own: no patch repositories, no Morphe, no cleaner.
+        mirror_candidates = {name: details for name, details in mirror_packages.items()
+                             if not target_pkg or name == target_pkg}
+        for package_name, details in mirror_candidates.items():
+            logger.info(f"\n[*] Mirror package: {package_name}")
+            try:
+                changed, reason = mirror.mirror_apk(package_name, details, base_url, patched_dir, state_dir)
+                if changed:
+                    logger.info(f" └── [✓] {reason}")
+                    mirror_success[package_name] = reason
+                    mirror_executed = True
+                else:
+                    logger.info(f" └── [=] {reason}")
+                if changed:
+                    mirror_executed = True
+            except Exception as exc:
+                logger.error(f" └── [✗] Mirror failed for {package_name}: {exc}", exc_info=True)
+                patch_failures[package_name] = {'target_versions': [], 'arch': details.get('override_arch'), 'scanned_repos': {}, 'applied_repos': [], 'attempts': [{'stage': 'Mirror', 'reason': str(exc)}]}
 
         for package_name, details in download_list.items():
             scanned_repos = detailed_app_list[package_name]['repos']
@@ -120,9 +149,16 @@ def main(project_root: Path, conf: dict) -> None:
 
             if patch_executed:
                 manager.main(patched, morphe.repo_details, morphe.detailed_package_list, base_url, morphe.morphe_location, state_dir, morphe.enabled_patches_per_app)
-            
-            manager.clean(max_original_packages, max_patched_packages, original_dir, patched_dir, patched_json)
-            manager.build_all_jsons(state_dir, patched_json, base_url)
+
+            # Only patched apps have original/patched build folders to trim; a
+            # mirror package keeps one APK in its own folder and is never cleaned.
+            if patch_executed:
+                manager.clean(max_original_packages, max_patched_packages, original_dir, patched_dir, patched_json)
+            # Mirrors are not rebuilt every night: only when the pipeline wrote a
+            # new mirror build does the feed need a pass. The rest of the run
+            # would otherwise re-read every APK manifest for nothing.
+            if patch_executed or mirror_executed or not index_file.is_file():
+                manager.build_all_jsons(state_dir, patched_json, base_url)
 
             dispatcher.main(
                 patch_success,
@@ -225,7 +261,10 @@ def parse_yaml(conf: dict) -> tuple:
             channel_key = 'pre-release' if r.get('pre-release') else 'latest'
             repo_details[repo]['channels'][channel_key] = True
 
-        detailed_app_list.setdefault(package_name, {}).update({'repos': reps, 'patch_aliases': aliase_map, 'override_arch': override_arch, 'keep_version_name': bool(package.get('keep_version_name', False))}) 
+        entry = {'repos': reps, 'patch_aliases': aliase_map, 'override_arch': override_arch, 'keep_version_name': bool(package.get('keep_version_name', False))}
+        if isinstance(package.get('mirror'), dict):
+            entry['mirror'] = package['mirror']
+        detailed_app_list.setdefault(package_name, {}).update(entry)
 
     return striplibs, detailed_app_list, repo_details, low_spec_mode, max_original_packages, max_patched_packages, global_arch
 

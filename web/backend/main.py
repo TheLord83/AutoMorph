@@ -522,6 +522,65 @@ async def update_morphe_desktop() -> dict[str, Any]:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)) from e
 
 
+def _mirror_configured_packages() -> dict[str, dict[str, Any]]:
+    """Packages whose config block carries a `mirror` mapping (no patch repo)."""
+    try:
+        _, data = config_manager.load_config_raw()
+    except Exception:
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for pkg in (data.get("packages") or data.get("apps") or []):
+        if isinstance(pkg, dict) and isinstance(pkg.get("mirror"), dict) and pkg.get("package_name"):
+            out[str(pkg["package_name"])] = pkg
+    return out
+
+
+@app.get("/api/mirror/check")
+async def check_mirror_updates() -> dict[str, Any]:
+    """
+    Compares every mirror package against the newest upstream release it would
+    pull. Read-only: nothing is downloaded or written; the pipeline run (or the
+    nightly schedule) does the actual mirroring.
+    """
+    packages = _mirror_configured_packages()
+    if not packages:
+        return {"packages": [], "update_available": False}
+
+    def _check() -> dict[str, Any]:
+        scripts_dir = PROJECT_ROOT / "scripts"
+        if str(scripts_dir) not in sys.path:
+            sys.path.insert(0, str(scripts_dir))
+        import mirror
+
+        registry = config_manager.load_patched_registry()
+        results = []
+        for pkg, conf in packages.items():
+            latest = mirror.check_latest(pkg, {"mirror": conf.get("mirror")})
+            current_entry = next(iter((registry.get(pkg) or {}).values()), None) or {}
+            upstream = current_entry.get("upstream") or {}
+            installed = current_entry.get("package", {}).get("patched_version_name")
+            installed_tag = upstream.get("release_tag")
+            results.append({
+                "package": pkg,
+                "display_name": conf.get("display_name") or pkg,
+                "repo": (conf.get("mirror") or {}).get("repo"),
+                "installed_version": installed,
+                "installed_tag": installed_tag,
+                "latest_tag": latest.get("tag") if latest else None,
+                "latest_asset": latest.get("asset") if latest else None,
+                "published_at": latest.get("published_at") if latest else None,
+                "update_available": bool(latest and latest.get("tag") != installed_tag),
+                "error": None if latest else "no matching release asset",
+            })
+        return {"packages": results, "update_available": any(r["update_available"] for r in results)}
+
+    try:
+        return await asyncio.to_thread(_check)
+    except Exception as e:
+        logger.warning(f"Mirror update check failed: {e}")
+        raise HTTPException(status_code=502, detail=f"Mirror update check failed: {e}") from e
+
+
 @app.get("/api/status")
 def get_status() -> dict[str, Any]:
     active_lock = mutex.get_active_lock()

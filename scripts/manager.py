@@ -359,7 +359,7 @@ class Obtanium:
             sorted_versions = sorted(details.keys(), key=lambda v: details[v]['package'].get('source_version_code', details[v]['package'].get('patched_version_code', 0)), reverse=True)
             latest_version = sorted_versions[0]
             latest_details = details[latest_version]
-            patched_package_name = latest_details['package'].get('patched_package_name', package_name)
+            patched_package_name = latest_details['package'].get('app_id') or latest_details['package'].get('patched_package_name', package_name)
             additional_settings = {'appIdOrName': patched_package_name, 'versionExtractionRegEx': r'\d+(\.\d+)+'}
             relative_url = urlparse(latest_details['file']['url']).path.lstrip("/")
             if relative_url.startswith("repo/"):
@@ -422,11 +422,13 @@ class FDroid:
             )
             
             for version, v_details in sorted_details:
-                patched_package_name = v_details['package'].get('patched_package_name', package_name)
+                patched_package_name = v_details['package'].get('app_id') or v_details['package'].get('patched_package_name', package_name)
                 time = v_details['metadata'].get('time_ms')
                 version_code = v_details['package'].get('patched_version_code', v_details['package'].get('source_version_code', 0))
                 icon_url = v_details['metadata'].get('icon_url')
                 changelog = self.generate_changelog(v_details)
+                arch_value = v_details['package'].get('arch')
+                nativecode = list(arch_value) if isinstance(arch_value, list) else ([arch_value] if arch_value else [])
           
                 if patched_package_name not in index['packages']:
                     added = self.existing_index.get('packages', {}).get(patched_package_name, {}).get('metadata', {}).get('added')
@@ -469,9 +471,7 @@ class FDroid:
                     'manifest': {
                         'versionName': version,
                         'versionCode': version_code,
-                        'nativecode': [
-                            v_details['package'].get('arch')
-                        ],
+                        'nativecode': nativecode,
                         "usesSdk": {
                             "minSdkVersion": v_details['package'].get('min_sdk'),
                             "targetSdkVersion": v_details['package'].get('target_sdk')
@@ -493,6 +493,20 @@ class FDroid:
         patched_time = package_details['metadata'].get('time') or 'Unable to read patching time'
         morphe_version = package_details['patch'].get('morphe_desktop_version') or 'Unable to read morphe desktop version'
         repos = package_details['patch'].get('repos') or {}
+
+        if not (applied_patches or repos or package_details['patch'].get('morphe_desktop_version')):
+            # A mirror app is not patched: it is the upstream APK as published.
+            source = package_details.get('upstream') or {}
+            lines.append(f"Version: {package_details['package'].get('patched_version_name') or 'unknown'}")
+            lines.append(f"Source: {source.get('repo') or 'unknown'}")
+            if source.get('asset'):
+                lines.append(f"Asset: {source['asset']}")
+            if source.get('release_tag'):
+                lines.append(f"Release: {source['release_tag']}")
+            if package_details['metadata'].get('time'):
+                lines.append(f"Mirrored: {package_details['metadata']['time']}")
+            lines.append("Unmodified upstream build, mirrored by AutoMorph")
+            return "\n".join(lines)
 
         lines.append(f"Patched: {patched_time}")
         lines.append(f"Morphe Desktop Version: {morphe_version}")
@@ -651,6 +665,18 @@ def refresh_patched_versions(patched_results: dict) -> dict:
     for package_name, versions in (patched_results or {}).items():
         new_versions = {}
         for key, entry in (versions or {}).items():
+            if isinstance(entry, dict) and entry.get("upstream"):
+                # A mirrored build keeps its own version name (the manifest was
+                # never rewritten) and the entry was written from the release.
+                # The raw manifest version (microG: "0.3.18.252432-hw") differs
+                # from the registry key on purpose, so only the file checksum is
+                # refreshed here, never the version name.
+                location = Path(((entry.get("file") or {}).get("location") or ""))
+                if location.is_file():
+                    entry["file"]["sha256"] = _hash_file(location)
+                    entry["file"]["size"] = location.stat().st_size
+                new_versions[str(key)] = entry
+                continue
             version_name = key
             location = Path(((entry.get("file") or {}).get("location") or ""))
             if location.is_file():
@@ -676,6 +702,14 @@ def refresh_patched_versions(patched_results: dict) -> dict:
         refreshed[package_name] = new_versions
 
     return refreshed
+
+
+def _hash_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        while chunk := fh.read(1 << 16):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def build_all_jsons(state_dir: Path, patched_json: Path, base_url: str) -> None:
