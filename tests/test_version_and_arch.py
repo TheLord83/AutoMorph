@@ -217,3 +217,50 @@ def test_stamped_version_composite_with_separator() -> None:
     assert stamped == "1416.1.0.0.20262232011"
     assert stamped < "1416/1.0.0.2026223202"
     assert Morphe.stamped_version("1416/1.0.0.2026223202", 2) != stamped
+
+
+def test_next_stamp_counter_increments_when_patch_count_stays_same(tmp_path: Path) -> None:
+    # A local patch edit can leave the applied patch count unchanged. The version
+    # still has to move, otherwise Obtainium sees no update for the rebuilt APK.
+    package_dir = tmp_path / "com.google.android.youtube"
+    (package_dir / "21.35.447143").mkdir(parents=True)
+
+    counter = Morphe.next_stamp_counter(package_dir, "21.35.448", 143)
+    stamped = Morphe.stamped_version("21.35.448", 143, counter)
+
+    assert counter == 144
+    assert stamped == "21.35.447144"
+    assert stamped > "21.35.447143"
+    assert stamped < "21.35.448"
+
+
+def test_next_stamp_counter_uses_latest_existing_build(tmp_path: Path) -> None:
+    package_dir = tmp_path / "com.microsoft.teams"
+    for name in ("1416.1.0.0.202622320110", "1416.1.0.0.202622320111"):
+        (package_dir / name).mkdir(parents=True)
+
+    counter = Morphe.next_stamp_counter(package_dir, "1416/1.0.0.2026223202", 11)
+
+    assert counter == 12
+    assert Morphe.stamped_version("1416/1.0.0.2026223202", 11, counter) == (
+        "1416.1.0.0.202622320112"
+    )
+
+
+def test_next_stamp_counter_handles_borrowed_and_unparseable_bases(tmp_path: Path) -> None:
+    borrowed = tmp_path / "app.bookorbit.reader"
+    (borrowed / "0.9.9.3").mkdir(parents=True)
+    assert Morphe.next_stamp_counter(borrowed, "1.0.0", 3) == 4
+    assert Morphe.stamped_version("1.0.0", 3, 4) == "0.9.9.4"
+
+    unparseable = tmp_path / "example"
+    (unparseable / "latest.5").mkdir(parents=True)
+    assert Morphe.next_stamp_counter(unparseable, "latest", 5) == 6
+
+
+def test_next_stamp_counter_seeds_a_fresh_version_with_patch_count(tmp_path: Path) -> None:
+    package_dir = tmp_path / "com.google.android.youtube"
+    (package_dir / "21.35.447143").mkdir(parents=True)
+
+    assert Morphe.next_stamp_counter(package_dir, "21.35.448", 143) == 144
+    assert Morphe.next_stamp_counter(tmp_path / "new", "21.35.448", 143) == 143

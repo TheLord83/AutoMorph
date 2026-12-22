@@ -932,15 +932,18 @@ class Morphe:
         return output 
 
     def stamp_version(self, apk: Path, result_dest: Path, arch: str) -> Path:
-        """Adds the applied patch count to versionName and re-signs the APK.
+        """Stamps a build number into versionName and re-signs the APK.
 
         Obtainium compares the installed version string with the one the feed
         reports, so a rebuild of the same upstream version looks like "up to date".
-        Suffixing the patch count makes every new patch set a visible update. The
-        APK has to be re-signed afterwards, because rewriting the manifest
-        invalidates the v2/v3 signature. The version folder is renamed to the
-        stamped version, because the registry and the cleaner map folders to
-        version names one to one.
+        Each stamped build gets the previous build number for that version plus
+        one, independent of the applied patch count, so changing a local patch
+        without adding or removing one still produces a visible update. A fresh
+        upstream version is seeded with the patch count. The APK has to be
+        re-signed afterwards, because rewriting the manifest invalidates the
+        v2/v3 signature. The version folder is renamed to the stamped version,
+        because the registry and the cleaner map folders to version names one
+        to one.
         """
         try:
             applied = 0
@@ -951,10 +954,11 @@ class Morphe:
             from pyaxmlparser import APK as _APK
 
             current = _APK(str(apk)).get_androidversion_name()
-            if not current or not applied or current.endswith(f".{applied}"):
+            if not current or not applied:
                 return apk
 
-            target = self.stamped_version(current, applied)
+            counter = self.next_stamp_counter(apk.parent.parent, current, applied)
+            target = self.stamped_version(current, applied, counter)
             # Pass the known string: the guess inside rewrite_apk picks the longest
             # numeric pool entry, and a package with several of them (Discord) would
             # then rewrite nothing and report success.
@@ -973,21 +977,15 @@ class Morphe:
             return apk
 
     @staticmethod
-    def stamped_version(current: str, applied: int) -> str:
-        """Builds a version that differs per patch set but sorts below the original.
-
-        Morphe's experimental notice compares our version with the one the patch set
-        recommends, lexicographically, and warns whenever ours is greater. Counting the
-        last component down by one and appending the patch count keeps the string below
-        the original while Obtainium's numeric comparison still sees a newer build.
-        """
+    def _stamp_layout(current: str) -> tuple[str, str]:
+        """Returns the stamped version prefix and the separator before the number."""
         # A versionName may carry a path separator (Teams: "1416/1.0.0.2026223202").
         # It cannot be used as a directory name and would also stop the numeric
         # regex at the slash, so normalise the separators first.
         current = version_slug(current)
         numeric = re.match(r"\d+(?:\.\d+)*", str(current or "").strip())
         if not numeric:
-            return f"{current}.{applied}"
+            return f"{current}", "."
 
         parts = numeric.group(0).split(".")
         # A mirror name like "355.10 - Stable" carries a channel suffix. Only the
@@ -996,23 +994,62 @@ class Morphe:
         if len(parts) == 3:
             major, minor, patch = (int(p) for p in parts)
             if patch > 0:
-                return f"{parts[0]}.{parts[1]}.{patch - 1}{applied}"
+                return f"{parts[0]}.{parts[1]}.{patch - 1}", ""
             # Last component is zero: borrow instead of clamping to zero, so the
-            # stamped version still sorts below the original (1.0.0 -> 0.9.9.<count>).
+            # stamped version still sorts below the original (1.0.0 -> 0.9.9.<n>).
             if minor > 0:
-                return f"{major}.{minor - 1}.9.{applied}"
+                return f"{major}.{minor - 1}.9", "."
             if major > 0:
-                return f"{major - 1}.9.9.{applied}"
-            return f"0.0.9.{applied}"
+                return f"{major - 1}.9.9", "."
+            return "0.0.9", "."
         if len(parts) == 2:
-            # Two-part base: count the minor down and append the patch count, so
-            # "355.10" becomes "355.962" (numerically newer than 355.10).
-            return f"{parts[0]}.{max(int(parts[1]) - 1, 0)}{applied}"
+            # Two-part base: count the minor down, so "355.10" becomes "355.9<n>".
+            return f"{parts[0]}.{max(int(parts[1]) - 1, 0)}", ""
         if len(parts) > 3 and parts[-1].isdigit():
             # Multi-part base (Teams: 1416.1.0.0.2026223202): count the last part
-            # down and append the patch count, same rule as the three-part name.
-            return ".".join(parts[:-1] + [f"{max(int(parts[-1]) - 1, 0)}{applied}"])
-        return f"{numeric.group(0)}.{applied}"
+            # down, same rule as the three-part name.
+            return ".".join(parts[:-1] + [str(max(int(parts[-1]) - 1, 0))]), ""
+        return numeric.group(0), "."
+
+    @staticmethod
+    def next_stamp_counter(package_dir: Path, current: str, applied: int) -> int:
+        """Returns the next build number for an upstream version.
+
+        Existing stamped folders for the same base are the source of truth. Their
+        number increases by one on every rebuild, so a local patch edit with an
+        unchanged patch count still gets a new versionName. Without a previous
+        stamped build the patch count seeds the first stamp.
+        """
+        prefix, sep = Morphe._stamp_layout(current)
+        marker = f"{prefix}{sep}"
+        previous: list[int] = []
+        if package_dir.is_dir():
+            for child in package_dir.iterdir():
+                if not child.is_dir():
+                    continue
+                name = child.name
+                if not name.startswith(marker):
+                    continue
+                tail = name[len(marker):]
+                if tail.isdigit():
+                    previous.append(int(tail))
+        if previous:
+            return max(previous) + 1
+        return applied
+
+    @staticmethod
+    def stamped_version(current: str, applied: int, counter: int | None = None) -> str:
+        """Builds a version that differs per build but sorts below the original.
+
+        Morphe's experimental notice compares our version with the one the patch set
+        recommends, lexicographically, and warns whenever ours is greater. Counting the
+        last component down by one and appending a number keeps the string below the
+        original while Obtainium's numeric comparison still sees a newer build. The
+        number is the build counter when given, seeded with the patch count otherwise.
+        """
+        prefix, sep = Morphe._stamp_layout(current)
+        number = applied if counter is None else counter
+        return f"{prefix}{sep}{number}"
 
     def rename_version_dir(self, apk: Path, old_version: str, new_version: str, arch: str) -> Path:
         """Moves the APK into a folder named after the stamped version."""
