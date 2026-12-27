@@ -356,9 +356,16 @@ class Obtanium:
             if not details:
                 continue
 
-            sorted_versions = sorted(details.keys(), key=lambda v: details[v]['package'].get('source_version_code', details[v]['package'].get('patched_version_code', 0)), reverse=True)
-            latest_version = sorted_versions[0]
-            latest_details = details[latest_version]
+            sorted_details = sorted(
+                details.items(),
+                key=lambda item: (
+                    item[1].get('metadata', {}).get('time_ms', 0),
+                    item[1].get('package', {}).get('patched_version_code',
+                                                 item[1].get('package', {}).get('source_version_code', 0)) or 0,
+                ),
+                reverse=True,
+            )
+            latest_version, latest_details = sorted_details[0]
             patched_package_name = latest_details['package'].get('app_id') or latest_details['package'].get('patched_package_name', package_name)
             additional_settings = {'appIdOrName': patched_package_name, 'versionExtractionRegEx': r'\d+(\.\d+)+'}
             relative_url = urlparse(latest_details['file']['url']).path.lstrip("/")

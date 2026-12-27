@@ -197,6 +197,39 @@ def test_feed_lists_mirror_with_upstream_changelog(tmp_path: Path) -> None:
     assert app["id"] == "com.google.android.gms"
 
 
+def test_obtainium_export_picks_newest_build_with_same_version_code() -> None:
+    import manager
+
+    def build(version: str, time_ms: int) -> dict:
+        return {
+            "metadata": {"time": "2026-12-25 14:16:00", "time_ms": time_ms},
+            "package": {
+                "clean_name": "YouTube", "app_id": "app.morphe.android.youtube",
+                "patched_version_name": version,
+                "patched_version_code": 1561295329, "source_version_code": 1561295329,
+            },
+            "file": {
+                "file_name": f"com.google.android.youtube_{version}_arm64-v8a_patched.apk",
+                "url": (f"https://example.com/repo/files/com.google.android.youtube/{version}/"
+                        f"com.google.android.youtube_{version}_arm64-v8a_patched.apk"),
+                "size_bytes": 1, "sha256": "abc",
+            },
+        }
+
+    registry = {
+        "com.google.android.youtube": {
+            "21.35.447143": build("21.35.447143", 1000),
+            "21.35.447144": build("21.35.447144", 2000),
+        }
+    }
+
+    app = manager.Obtanium("https://example.com", registry).add_package()["apps"][0]
+
+    assert app["latestVersion"] == "21.35.447144"
+    assert "21.35.447144" in app["apkUrls"]
+    assert "21.35.447143" not in app["apkUrls"]
+
+
 def test_refresh_keeps_mirror_version_name(tmp_path: Path) -> None:
     import manager
 
