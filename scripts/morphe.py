@@ -999,7 +999,8 @@ class Morphe:
             if not current or not applied:
                 return apk
 
-            counter = self.next_stamp_counter(apk.parent.parent, current, applied)
+            parity = (self.detailed_package_list.get(apk.parent.parent.name) or {}).get('stamp_parity')
+            counter = self.next_stamp_counter(apk.parent.parent, current, applied, parity)
             target = self.stamped_version(current, applied, counter)
             # Pass the known string: the guess inside rewrite_apk picks the longest
             # numeric pool entry, and a package with several of them (Discord) would
@@ -1054,13 +1055,17 @@ class Morphe:
         return numeric.group(0), "."
 
     @staticmethod
-    def next_stamp_counter(package_dir: Path, current: str, applied: int) -> int:
+    def next_stamp_counter(package_dir: Path, current: str, applied: int, parity: str | None = None) -> int:
         """Returns the next build number for an upstream version.
 
         Existing stamped folders for the same base are the source of truth. Their
         number increases by one on every rebuild, so a local patch edit with an
         unchanged patch count still gets a new versionName. Without a previous
         stamped build the patch count seeds the first stamp.
+
+        parity ('even'/'odd') keeps two feeds on separate number lanes: the prod
+        feed stamps even counters, the beta feed odd counters one above the prod
+        counter, so Obtainium sees the beta build as the newer release.
         """
         prefix, sep = Morphe._stamp_layout(current)
         marker = f"{prefix}{sep}"
@@ -1075,9 +1080,17 @@ class Morphe:
                 tail = name[len(marker):]
                 if tail.isdigit():
                     previous.append(int(tail))
-        if previous:
-            return max(previous) + 1
-        return applied
+        nxt = max(previous) + 1 if previous else applied
+        parity = (parity or '').lower()
+        if parity == 'even':
+            if previous:
+                nxt += nxt % 2
+            else:
+                nxt += applied % 2
+        elif parity == 'odd':
+            base = nxt if previous else applied + 1
+            nxt = base + (1 - base % 2)
+        return nxt
 
     @staticmethod
     def stamped_version(current: str, applied: int, counter: int | None = None) -> str:

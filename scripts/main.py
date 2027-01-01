@@ -267,6 +267,7 @@ def parse_yaml(conf: dict) -> tuple:
             'override_arch': override_arch,
             'keep_version_name': bool(package.get('keep_version_name', False)),
             'display_name': str(package.get('display_name') or '').strip(),
+            'stamp_parity': (str(package.get('stamp_parity') or '').strip().lower() or None),
         }
         if isinstance(package.get('mirror'), dict):
             entry['mirror'] = package['mirror']
