@@ -140,7 +140,13 @@ class Morphe:
                             self.repo_details[repo]['channels']['latest'] = version
 
                         else:
-                            version = re.findall(r"\d+", js[0].get("tag_name", "")) if (js := response.json()) else []
+                            js = response.json() or []
+                            # The pre-release channel follows prerelease builds first (that is where
+                            # beta bundles live). Only when no prerelease exists fall back to the
+                            # newest release, so a beta instance still works before the first beta.
+                            pre = [r for r in js if r.get("prerelease") and not r.get("draft")]
+                            pick = pre[0] if pre else (js[0] if js else {})
+                            version = re.findall(r"\d+", pick.get("tag_name", "")) if pick else []
                             repo_version.setdefault(repo, {})['pre-release'] = version
                             self.repo_details[repo]['channels']['pre-release'] = version
 
@@ -312,8 +318,10 @@ class Morphe:
 
                 if repo_type == 'github':
                     if channel == 'pre-release':
-                        asset_list = response[0].get("assets", []) if response else []
-                        tag_name = response[0].get("tag_name", "") if response else ""
+                        pre = [r for r in response if r.get("prerelease") and not r.get("draft")] if response else []
+                        pick = pre[0] if pre else (response[0] if response else {})
+                        asset_list = pick.get("assets", [])
+                        tag_name = pick.get("tag_name", "")
                     else:   
                         asset_list = response.get("assets", []) if response else []
                         tag_name = response.get("tag_name", "") if response else ""
