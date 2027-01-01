@@ -141,11 +141,13 @@ class Morphe:
 
                         else:
                             js = response.json() or []
-                            # The pre-release channel follows prerelease builds first (that is where
-                            # beta bundles live). Only when no prerelease exists fall back to the
-                            # newest release, so a beta instance still works before the first beta.
-                            pre = [r for r in js if r.get("prerelease") and not r.get("draft")]
-                            pick = pre[0] if pre else (js[0] if js else {})
+                            # The pre-release channel follows the highest release version, stable
+                            # or prerelease - that way a beta bundle (higher version) wins until a
+                            # newer stable release supersedes it.
+                            def _rel_key(r):
+                                return tuple(int(n) for n in re.findall(r"\d+", r.get("tag_name", "")))
+                            js = [r for r in js if not r.get("draft")]
+                            pick = max(js, key=_rel_key) if js else {}
                             version = re.findall(r"\d+", pick.get("tag_name", "")) if pick else []
                             repo_version.setdefault(repo, {})['pre-release'] = version
                             self.repo_details[repo]['channels']['pre-release'] = version
@@ -318,8 +320,10 @@ class Morphe:
 
                 if repo_type == 'github':
                     if channel == 'pre-release':
-                        pre = [r for r in response if r.get("prerelease") and not r.get("draft")] if response else []
-                        pick = pre[0] if pre else (response[0] if response else {})
+                        releases = [r for r in response if not r.get("draft")] if response else []
+                        def _rel_key(r):
+                            return tuple(int(n) for n in re.findall(r"\d+", r.get("tag_name", "")))
+                        pick = max(releases, key=_rel_key) if releases else {}
                         asset_list = pick.get("assets", [])
                         tag_name = pick.get("tag_name", "")
                     else:   
